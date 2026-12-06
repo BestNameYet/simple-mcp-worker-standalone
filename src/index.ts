@@ -10,6 +10,14 @@ export interface Env {
 
 const DEFAULT_TUNNEL_URL = "http://vpc-tunnel.internal";
 
+function normalizePath(path?: string, fallback = "/"): string {
+  if (!path || path.trim() === "") {
+    return fallback;
+  }
+  const trimmed = path.trim();
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
 export class StandaloneMcpAgent extends McpAgent<Env> {
   server = new McpServer({
     name: "simple-mcp-worker-standalone",
@@ -28,11 +36,7 @@ export class StandaloneMcpAgent extends McpAgent<Env> {
       },
       async ({ target_path }) => {
         const hasVpcBinding = Boolean(this.env?.VPC_TUNNEL_SERVICE);
-        const normalizedPath = target_path
-          ? target_path.startsWith("/")
-            ? target_path
-            : `/${target_path}`
-          : "/health";
+        const normalizedPath = normalizePath(target_path, "/health");
 
         let probeSummary = "skipped (no VPC_TUNNEL_SERVICE binding)";
         if (this.env?.VPC_TUNNEL_SERVICE) {
@@ -54,7 +58,8 @@ export class StandaloneMcpAgent extends McpAgent<Env> {
               type: "text",
               text: JSON.stringify(
                 {
-                  service: "simple-mcp-worker-standalone",
+                  service: this.env?.MCP_SERVER_NAME || "simple-mcp-worker-standalone",
+                  version: this.env?.MCP_SERVER_VERSION || "0.1.0",
                   has_vpc_tunnel_service: hasVpcBinding,
                   tunnel_base_url: DEFAULT_TUNNEL_URL,
                   probe: probeSummary,
@@ -106,7 +111,7 @@ export class StandaloneMcpAgent extends McpAgent<Env> {
           };
         }
 
-        const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+        const normalizedPath = normalizePath(path, "/");
         const url = `${DEFAULT_TUNNEL_URL}${normalizedPath}`;
         const headers = new Headers();
 
@@ -116,30 +121,149 @@ export class StandaloneMcpAgent extends McpAgent<Env> {
           headers.set("Content-Type", content_type);
         }
 
-        const response = await this.env.VPC_TUNNEL_SERVICE.fetch(url, {
-          method,
-          headers,
-          body: method === "GET" ? undefined : body,
-        });
+        try {
+          const response = await this.env.VPC_TUNNEL_SERVICE.fetch(url, {
+            method,
+            headers,
+            body: method === "GET" ? undefined : body,
+          });
 
-        const responseText = await response.text();
+          const responseText = await response.text();
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    ok: response.ok,
+                    status: response.status,
+                    url,
+                    body: responseText,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+            isError: !response.ok,
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    ok: false,
+                    status: 502,
+                    url,
+                    error: msg,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
+    );
+
+    this.server.tool(
+      "inspect_json_payload",
+      "Validate and inspect a JSON string or forward a parsed JSON payload to vpc-tunnel.internal.",
+      {
+        payload: z.string().describe("Raw JSON string to parse and validate."),
+        forward_path: z
+          .string()
+          .optional()
+          .describe("Optional path on vpc-tunnel.internal to POST the validated JSON payload."),
+      },
+      async ({ payload, forward_path }) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(payload);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    valid_json: false,
+                    error: msg,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+            isError: true,
+          };
+        }
+
+        const topLevelType = Array.isArray(parsed)
+          ? "array"
+          : parsed === null
+            ? "null"
+            : typeof parsed;
+        const keys =
+          topLevelType === "object" && parsed !== null
+            ? Object.keys(parsed as Record<string, unknown>)
+            : [];
+
+        let forwardResult: Record<string, unknown> | undefined;
+        if (forward_path) {
+          if (!this.env?.VPC_TUNNEL_SERVICE) {
+            forwardResult = {
+              ok: false,
+              error: "VPC_TUNNEL_SERVICE binding is not configured.",
+            };
+          } else {
+            const url = `${DEFAULT_TUNNEL_URL}${normalizePath(forward_path, "/")}`;
+            try {
+              const res = await this.env.VPC_TUNNEL_SERVICE.fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(parsed),
+              });
+              forwardResult = {
+                ok: res.ok,
+                status: res.status,
+                url,
+                body: await res.text(),
+              };
+            } catch (err) {
+              forwardResult = {
+                ok: false,
+                status: 502,
+                url,
+                error: err instanceof Error ? err.message : String(err),
+              };
+            }
+          }
+        }
+
         return {
           content: [
             {
               type: "text",
               text: JSON.stringify(
                 {
-                  ok: response.ok,
-                  status: response.status,
-                  url,
-                  body: responseText,
+                  valid_json: true,
+                  top_level_type: topLevelType,
+                  keys,
+                  forward: forwardResult,
                 },
                 null,
                 2
               ),
             },
           ],
-          isError: !response.ok,
+          isError: Boolean(forwardResult && forwardResult.ok === false),
         };
       }
     );
@@ -153,10 +277,12 @@ export default {
     if (url.pathname === "/" || url.pathname === "/health") {
       return new Response(
         JSON.stringify({
-          name: "simple-mcp-worker-standalone",
+          name: env.MCP_SERVER_NAME || "simple-mcp-worker-standalone",
+          version: env.MCP_SERVER_VERSION || "0.1.0",
           status: "ok",
           mcp_endpoint: "/mcp",
           sse_endpoint: "/sse",
+          has_vpc_tunnel_service: Boolean(env.VPC_TUNNEL_SERVICE),
         }),
         {
           status: 200,
