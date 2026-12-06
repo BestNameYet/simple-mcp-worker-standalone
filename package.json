@@ -1,19 +1,15 @@
 {
   "name": "simple-mcp-worker-standalone",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "Standalone Cloudflare Worker MCP server exposing RunThisBashCommandLineNext over a VPC Service binding.",
-  "main": "src/index.ts",
-  "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^0.1.0",
-    "@modelcontextprotocol/sdk": "^1.12.0",
-    "agents": "^0.0.50",
+    "@modelcontextprotocol/sdk": "^1.22.0",
+    "agents": "^0.2.21",
     "zod": "^3.23.8"
   },
   "devDependencies": {
