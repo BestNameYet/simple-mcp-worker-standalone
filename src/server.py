@@ -20,24 +20,16 @@ DEFAULT_TIMEOUT_SECONDS = 60.0
 _TOOLS: list[dict[str, Any]] = [
     {
         "name": BASH_TOOL_NAME,
-        "description": "Execute a bash command line on the local host and return stdout, stderr, and exit code.",
+        "description": "Execute a bash command line on the local host using {\"$\": \"<command>\"}.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "command": {
+                "$": {
                     "type": "string",
                     "description": "Bash command line to execute via bash -c.",
                 },
-                "cwd": {
-                    "type": "string",
-                    "description": "Optional working directory for the command.",
-                },
-                "timeout": {
-                    "type": "number",
-                    "description": "Optional timeout in seconds (default: 60).",
-                },
             },
-            "required": ["command"],
+            "required": ["$"],
             "additionalProperties": False,
         },
     }
@@ -46,7 +38,6 @@ _TOOLS: list[dict[str, Any]] = [
 
 def _run_bash_command(
     command: str,
-    cwd: str | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """Run a bash command line via bash -c and return structured output."""
@@ -55,37 +46,15 @@ def _run_bash_command(
             "ok": False,
             "exitCode": 2,
             "stdout": "",
-            "stderr": "Missing or empty 'command' string.",
+            "stderr": "Missing or empty '$' command string.",
         }
-
-    work_dir: str | None = None
-    if cwd is not None:
-        if not isinstance(cwd, str) or not cwd.strip():
-            return {
-                "ok": False,
-                "exitCode": 2,
-                "stdout": "",
-                "stderr": "Invalid 'cwd' path.",
-            }
-        expanded_cwd = os.path.expanduser(cwd)
-        if not os.path.isdir(expanded_cwd):
-            return {
-                "ok": False,
-                "exitCode": 2,
-                "stdout": "",
-                "stderr": f"Working directory does not exist: {expanded_cwd}",
-            }
-        work_dir = expanded_cwd
-
-    effective_timeout = timeout if isinstance(timeout, (int, float)) and timeout > 0 else DEFAULT_TIMEOUT_SECONDS
 
     try:
         proc = subprocess.run(
             ["bash", "-c", command],
-            cwd=work_dir,
             capture_output=True,
             text=True,
-            timeout=effective_timeout,
+            timeout=timeout,
         )
         return {
             "ok": proc.returncode == 0,
@@ -96,7 +65,7 @@ def _run_bash_command(
     except subprocess.TimeoutExpired as exc:
         stdout_val = exc.stdout if isinstance(exc.stdout, str) else ""
         stderr_val = exc.stderr if isinstance(exc.stderr, str) else ""
-        timeout_msg = f"Command timed out after {effective_timeout}s."
+        timeout_msg = f"Command timed out after {timeout}s."
         combined_stderr = f"{stderr_val}\n{timeout_msg}".strip()
         return {
             "ok": False,
@@ -114,7 +83,7 @@ def _run_bash_command(
 
 
 async def _call_tool(name: str, arguments: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
-    """Dispatch only the sole 'bash' tool and return (result_payload, is_error)."""
+    """Dispatch only the sole 'bash' tool with {\"$\": \"<string>\"} arguments."""
     if name != BASH_TOOL_NAME:
         return (
             {
@@ -124,16 +93,18 @@ async def _call_tool(name: str, arguments: dict[str, Any] | None) -> tuple[dict[
             True,
         )
 
-    args = arguments or {}
-    command = args.get("command")
-    if command is None and isinstance(args.get("$"), str):
-        command = args.get("$")
+    args = arguments if isinstance(arguments, dict) else {}
+    command = args.get("$")
+    if not isinstance(command, str):
+        return (
+            {
+                "content": [{"type": "text", "text": "Invalid arguments: expected {\"$\": \"<string>\"}."}],
+                "isError": True,
+            },
+            True,
+        )
 
-    cwd = args.get("cwd")
-    raw_timeout = args.get("timeout", DEFAULT_TIMEOUT_SECONDS)
-    timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) else DEFAULT_TIMEOUT_SECONDS
-
-    exec_result = await asyncio.to_thread(_run_bash_command, command, cwd, timeout)
+    exec_result = await asyncio.to_thread(_run_bash_command, command)
     formatted_text = json.dumps(exec_result, indent=2)
     is_err = not bool(exec_result.get("ok"))
     return (
