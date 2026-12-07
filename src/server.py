@@ -14,12 +14,12 @@ import uvicorn
 
 app = FastAPI(title="Simple MCP Server", version="0.1.0")
 
-BASH_TOOL_NAME = "bash"
+RUNBASH_TOOL_NAME = "runbash"
 DEFAULT_TIMEOUT_SECONDS = 60.0
 
 _TOOLS: list[dict[str, Any]] = [
     {
-        "name": BASH_TOOL_NAME,
+        "name": RUNBASH_TOOL_NAME,
         "description": "Execute a bash command line on the local host using {\"$\": \"<command>\"}.",
         "inputSchema": {
             "type": "object",
@@ -82,12 +82,12 @@ def _run_bash_command(
         }
 
 
-async def _call_tool(name: str, arguments: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
-    """Dispatch only the sole 'bash' tool with {\"$\": \"<string>\"} arguments."""
-    if name != BASH_TOOL_NAME:
+async def _execute_runbash(name: str, arguments: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
+    """Execute the sole 'runbash' tool with {\"$\": \"<string>\"} arguments."""
+    if name != RUNBASH_TOOL_NAME:
         return (
             {
-                "content": [{"type": "text", "text": f"Unknown tool: {name}. Only '{BASH_TOOL_NAME}' is exposed."}],
+                "content": [{"type": "text", "text": f"Unknown tool: {name}. Only '{RUNBASH_TOOL_NAME}' is exposed."}],
                 "isError": True,
             },
             True,
@@ -135,7 +135,7 @@ async def health() -> JSONResponse:
             "status": "ok",
             "service": "simple-mcp-server",
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "tools": [BASH_TOOL_NAME],
+            "tools": [RUNBASH_TOOL_NAME],
         }
     )
 
@@ -181,14 +181,14 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         if not isinstance(tool_name, str) or not tool_name:
             return JSONResponse(_rpc_error(req_id, -32602, "Invalid params: missing tool 'name'"))
-        tool_result, _ = await _call_tool(tool_name, arguments)
+        tool_result, _ = await _execute_runbash(tool_name, arguments)
         return JSONResponse(_rpc_result(req_id, tool_result))
 
     return JSONResponse(_rpc_error(req_id, -32601, f"Method not found: {method}"))
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run Simple MCP Server exposing only the bash tool.")
+    parser = argparse.ArgumentParser(description="Run Simple MCP Server exposing only the runbash tool.")
     parser.add_argument("--host", default=os.getenv("HOST", "0.0.0.0"), help="Bind host")
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8765")), help="Bind port")
     parser.add_argument(
