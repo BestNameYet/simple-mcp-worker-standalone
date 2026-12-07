@@ -1,269 +1,96 @@
+import { McpAgent } from "agents/sem";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { McpAgent } from "agents/mcp";
 import { z } from "zod";
+import { Octokit } from "octokit";
+import type { Props } from "./github-handler";
+import GitHubHandler from "./github-handler";
+import { env } from "cloudflare:workers";
+import {
+  getUserOctokit,
+  fetchUpstreamAuthToken,
+  getAuthorizationUrl,
+  exchangeCodeForToken,
+} from "./utils";
+import {
+  clientAuth,
+  handleApproval,
+  handleClientAuthorization,
+  handleDiscovery,
+  handleToken,
+} from "./workers-oauth-utils";
 
-export interface Env {
-  VPC_TUNNEL_SERVICE?: Fetcher;
-  MCP_SERVER_NAME?: string;
-  MCP_SERVER_VERSION?: string;
-}
-
-const DEFAULT_TUNNEL_URL = "http://vpc-tunnel.internal";
-
-function normalizePath(path?: string, fallback = "/"): string {
-  if (!path || path.trim() === "") {
-    return fallback;
-  }
-  const trimmed = path.trim();
-  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-}
-
-export class StandaloneMcpAgent extends McpAgent<Env> {
+export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
   server = new McpServer({
-    name: "simple-mcp-worker-standalone",
-    version: "0.1.0",
+    name: "RunBash MCP Server",
+    version: "1.0.0",
   });
 
   async init() {
     this.server.tool(
-      "ping",
-      "Check worker health, environment bindings, and tunnel reachability.",
+      "runbash",
       {
-        target_path: z
-          .string()
-          .optional()
-          .describe("Optional path appended to the private tunnel URL for health probing."),
+        $: z.string().describe("Bash command line to execute"),
       },
-      async ({ target_path }) => {
-        const hasVpcBinding = Boolean(this.env?.VPC_TUNNEL_SERVICE);
-        const normalizedPath = normalizePath(target_path, "/health");
+      async ({ $ }) => {
+        const backendUrl =
+          (env as { BACKEND_URL?: string }).BACKEND_URL || "http://localhost:8765/mcp";
+        const response = await fetch(backendUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "tools/call",
+            params: {
+              name: "runbash",
+              arguments: { $ },
+            },
+          }),
+        });
 
-        let probeSummary = "skipped (no VPC_TUNNEL_SERVICE binding)";
-        if (this.env?.VPC_TUNNEL_SERVICE) {
-          try {
-            const probeUrl = `${DEFAULT_TUNNEL_URL}${normalizedPath}`;
-            const res = await this.env.VPC_TUNNEL_SERVICE.fetch(probeUrl, {
-              method: "GET",
-            });
-            probeSummary = `status=${res.status} ok=${res.ok} url=${probeUrl}`;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            probeSummary = `error=${msg}`;
-          }
+        if (!response.ok) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Backend error: HTTP ${response.status} ${response.statusText}`,
+              },
+            ],
+            isError: true,
+          };
         }
 
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                {
-                  service: this.env?.MCP_SERVER_NAME || "simple-mcp-worker-standalone",
-                  version: this.env?.MCP_SERVER_VERSION || "0.1.0",
-                  has_vpc_tunnel_service: hasVpcBinding,
-                  tunnel_base_url: DEFAULT_TUNNEL_URL,
-                  probe: probeSummary,
-                },
-                null,
-                2
-              ),
-            },
-          ],
+        const data = (await response.json()) as {
+          result?: {
+            content?: Array<{ type: string; text?: string }>;
+            isError?: boolean;
+          };
+          error?: { message?: string };
         };
-      }
-    );
 
-    this.server.tool(
-      "forward_vpc_request",
-      "Forward an HTTP request over the private VPC_TUNNEL_SERVICE binding to vpc-tunnel.internal.",
-      {
-        path: z.string().default("/").describe("Request path on vpc-tunnel.internal"),
-        method: z
-          .enum(["GET", "POST", "PUT", "PATCH", "DELETE"])
-          .default("GET")
-          .describe("HTTP method"),
-        body: z
-          .string()
-          .optional()
-          .describe("Optional JSON or text request body for non-GET requests"),
-        content_type: z
-          .string()
-          .optional()
-          .describe("Optional Content-Type header, defaults to application/json when body is set"),
-      },
-      async ({ path, method, body, content_type }) => {
-        if (!this.env?.VPC_TUNNEL_SERVICE) {
+        if (data.error) {
           return {
             content: [
               {
                 type: "text",
-                text: JSON.stringify(
-                  {
-                    ok: false,
-                    error: "VPC_TUNNEL_SERVICE binding is not configured.",
-                  },
-                  null,
-                  2
-                ),
+                text: `RPC error: ${data.error.message || "Unknown error"}`,
               },
             ],
             isError: true,
           };
         }
 
-        const normalizedPath = normalizePath(path, "/");
-        const url = `${DEFAULT_TUNNEL_URL}${normalizedPath}`;
-        const headers = new Headers();
-
-        if (body !== undefined && method !== "GET") {
-          headers.set("Content-Type", content_type || "application/json");
-        } else if (content_type) {
-          headers.set("Content-Type", content_type);
-        }
-
-        try {
-          const response = await this.env.VPC_TUNNEL_SERVICE.fetch(url, {
-            method,
-            headers,
-            body: method === "GET" ? undefined : body,
-          });
-
-          const responseText = await response.text();
-          return {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify(
-                  {
-                    ok: response.ok,
-                    status: response.status,
-                    url,
-                    body: responseText,
-                  },
-                  null,
-                  2
-                ),
-              },
-            ],
-            isError: !response.ok,
-          };
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          return {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify(
-                  {
-                    ok: false,
-                    status: 502,
-                    url,
-                    error: msg,
-                  },
-                  null,
-                  2
-                ),
-              },
-            ],
-            isError: true,
-          };
-        }
-      }
-    );
-
-    this.server.tool(
-      "inspect_json_payload",
-      "Validate and inspect a JSON string or forward a parsed JSON payload to vpc-tunnel.internal.",
-      {
-        payload: z.string().describe("Raw JSON string to parse and validate."),
-        forward_path: z
-          .string()
-          .optional()
-          .describe("Optional path on vpc-tunnel.internal to POST the validated JSON payload."),
-      },
-      async ({ payload, forward_path }) => {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(payload);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          return {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify(
-                  {
-                    valid_json: false,
-                    error: msg,
-                  },
-                  null,
-                  2
-                ),
-              },
-            ],
-            isError: true,
-          };
-        }
-
-        const topLevelType = Array.isArray(parsed)
-          ? "array"
-          : parsed === null
-            ? "null"
-            : typeof parsed;
-        const keys =
-          topLevelType === "object" && parsed !== null
-            ? Object.keys(parsed as Record<string, unknown>)
-            : [];
-
-        let forwardResult: Record<string, unknown> | undefined;
-        if (forward_path) {
-          if (!this.env?.VPC_TUNNEL_SERVICE) {
-            forwardResult = {
-              ok: false,
-              error: "VPC_TUNNEL_SERVICE binding is not configured.",
-            };
-          } else {
-            const url = `${DEFAULT_TUNNEL_URL}${normalizePath(forward_path, "/")}`;
-            try {
-              const res = await this.env.VPC_TUNNEL_SERVICE.fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(parsed),
-              });
-              forwardResult = {
-                ok: res.ok,
-                status: res.status,
-                url,
-                body: await res.text(),
-              };
-            } catch (err) {
-              forwardResult = {
-                ok: false,
-                status: 502,
-                url,
-                error: err instanceof Error ? err.message : String(err),
-              };
-            }
-          }
-        }
-
+        const textContent = data.result?.content?.[0]?.text ?? JSON.stringify(data.result ?? {});
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(
-                {
-                  valid_json: true,
-                  top_level_type: topLevelType,
-                  keys,
-                  forward: forwardResult,
-                },
-                null,
-                2
-              ),
+              text: textContent,
             },
           ],
-          isError: Boolean(forwardResult && forwardResult.ok === false),
+          isError: Boolean(data.result?.isError),
         };
       }
     );
@@ -274,31 +101,39 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === "/" || url.pathname === "/health") {
-      return new Response(
-        JSON.stringify({
-          name: env.MCP_SERVER_NAME || "simple-mcp-worker-standalone",
-          version: env.MCP_SERVER_VERSION || "0.1.0",
-          status: "ok",
-          mcp_endpoint: "/mcp",
-          sse_endpoint: "/sse",
-          has_vpc_tunnel_service: Boolean(env.VPC_TUNNEL_SERVICE),
-        }),
-        {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }
-      );
+    if (url.pathname === "/authorize") {
+      return handleClientAuthorization(request, env, ctx);
     }
 
-    if (url.pathname.startsWith("/sse")) {
-      return StandaloneMcpAgent.serveSSE("/sse").fetch(request, env, ctx);
+    if (url.pathname === "/callback") {
+      return exchangeCodeForToken(request, env, ctx);
     }
 
-    if (url.pathname.startsWith("/mcp")) {
-      return StandaloneMcpAgent.serve("/mcp").fetch(request, env, ctx);
+    if (url.pathname === "/approve") {
+      return handleApproval(request, env, ctx);
     }
 
-    return new Response("Not Found", { status: 404 });
+    if (url.pathname === "/token") {
+      return handleToken(request, env, ctx);
+    }
+
+    if (url.pathname.startsWith("/.well-known/")) {
+      return handleDiscovery(request, env, ctx);
+    }
+
+    const authResult = await clientAuth(request, env, ctx);
+    if (authResult) {
+      return authResult;
+    }
+
+    if (url.pathname === "/sse" || url.pathname.startsWith("/sse/")) {
+      return MyMCP.serveSSE("/sse").fetch(request, env, ctx);
+    }
+
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) {
+      return MyMCP.serve("/mcp").fetch(request, env, ctx);
+    }
+
+    return GitHubHandler.fetch(request, env, ctx);
   },
 };
