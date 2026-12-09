@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker
+cd /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone
 
 # 1. Stop any existing server.py process holding port 8765
 pkill -f "src/server.py" || true
