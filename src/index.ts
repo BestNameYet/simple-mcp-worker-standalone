@@ -19,6 +19,10 @@ import {
   handleToken,
 } from "./workers-oauth-utils";
 
+interface VpcEnv {
+  VPC_TUNNEL_SERVICE?: Fetcher;
+}
+
 export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
   server = new McpServer({
     name: "RunBash MCP Server",
@@ -32,9 +36,20 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
         $: z.string().describe("Bash command line to execute"),
       },
       async ({ $ }) => {
-        const backendUrl =
-          (env as { BACKEND_URL?: string }).BACKEND_URL || "http://localhost:8765/mcp";
-        const response = await fetch(backendUrl, {
+        const vpcService = (env as unknown as VpcEnv).VPC_TUNNEL_SERVICE;
+        if (!vpcService) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "Backend error: VPC_TUNNEL_SERVICE binding is missing.",
+              },
+            ],
+            isError: true,
+          };
+        }
+
+        const response = await vpcService.fetch("http://vpc-tunnel.internal/mcp", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
