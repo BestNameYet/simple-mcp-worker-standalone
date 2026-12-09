@@ -1,6 +1,6 @@
 # simple-mcp-worker-standalone
 
-Standalone Cloudflare Worker MCP server for `BestNameYet/simple-mcp-worker-standalone`.
+Standalone Cloudflare Worker MCP server for `BestNameYet/simple-mcp-worker-standalone` configured via `wrangler.jsonc`.
 
 ## Endpoints
 

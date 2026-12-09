@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker
+cd /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone
 
-# 1. Prompt for TUNNEL_SHARED_SECRET if not already exported in your environment
-if [[ -z "${TUNNEL_SHARED_SECRET:-}" ]]; then
-  read -rsp "Enter TUNNEL_SHARED_SECRET: " TUNNEL_SHARED_SECRET
-  echo
-  export TUNNEL_SHARED_SECRET
-fi
-
-# 2. Stop any existing server.py process holding port 8765
+# 1. Stop any existing server.py process holding port 8765
 pkill -f "src/server.py" || true
 
-# 3. Run all .py scripts in ./src (running server.py in the foreground last)
+# 2. Run all .py scripts in ./src (running server.py in the foreground last)
 for script in ./src/*.py; do
   [[ -e "$script" ]] || continue
   if [[ "$(basename "$script")" == "server.py" ]]; then
