@@ -1,9 +1,14 @@
 @echo off
 setlocal EnableExtensions
 
+set "LOG_FILE=%~dp0start_server.log"
+echo [%DATE% %TIME%] Starting start_server.bat > "%LOG_FILE%"
+
 cd /d "%~dp0"
 if errorlevel 1 (
+  echo [ERROR] Failed to change directory to "%~dp0". >> "%LOG_FILE%"
   echo [ERROR] Failed to change directory to "%~dp0".
+  pause
   exit /b 1
 )
 
@@ -12,27 +17,38 @@ if "%HOST%"=="" set "HOST=0.0.0.0"
 if "%MCP_PORT%"=="" set "MCP_PORT=8765"
 if "%PORT%"=="" set "PORT=8765"
 
-echo [1/5] Killing any processes listening on port %PORT%...
+echo [1/5] Checking for processes listening on port %PORT%...
 for /f "tokens=5" %%P in ('netstat -ano 2^>nul ^| findstr /R /C:":%PORT% .*LISTENING"') do (
   if not "%%P"=="0" (
-    echo Stopping listener PID %%P on port %PORT%...
-    taskkill /PID %%P /F >nul 2>nul
+    if not "%%P"=="%PID%" (
+      echo Stopping listener PID %%P on port %PORT%...
+      taskkill /PID %%P /F >nul 2>nul
+    )
   )
 )
 
-echo [2/5] Killing any running cloudflared or server processes...
+echo [2/5] Stopping any running cloudflared or server processes...
 taskkill /IM cloudflared.exe /F >nul 2>nul
 for /f "tokens=2 delims=," %%P in ('tasklist /FI "IMAGENAME eq python.exe" /FO CSV /NH 2^>nul') do (
-  echo Stopping python.exe PID %%P...
-  taskkill /PID %%P /F >nul 2>nul
+  set "CLEAN_PID=%%~P"
+  if defined CLEAN_PID if not "!CLEAN_PID!"=="0" (
+    echo Stopping python.exe PID !CLEAN_PID!...
+    taskkill /PID !CLEAN_PID! /F >nul 2>nul
+  )
 )
 for /f "tokens=2 delims=," %%P in ('tasklist /FI "IMAGENAME eq python3.exe" /FO CSV /NH 2^>nul') do (
-  echo Stopping python3.exe PID %%P...
-  taskkill /PID %%P /F >nul 2>nul
+  set "CLEAN_PID=%%~P"
+  if defined CLEAN_PID if not "!CLEAN_PID!"=="0" (
+    echo Stopping python3.exe PID !CLEAN_PID!...
+    taskkill /PID !CLEAN_PID! /F >nul 2>nul
+  )
 )
 for /f "tokens=2 delims=," %%P in ('tasklist /FI "IMAGENAME eq node.exe" /FO CSV /NH 2^>nul') do (
-  echo Stopping node.exe PID %%P...
-  taskkill /PID %%P /F >nul 2>nul
+  set "CLEAN_PID=%%~P"
+  if defined CLEAN_PID if not "!CLEAN_PID!"=="0" (
+    echo Stopping node.exe PID !CLEAN_PID!...
+    taskkill /PID !CLEAN_PID! /F >nul 2>nul
+  )
 )
 
 echo [3/5] Checking and installing missing dependencies...
@@ -78,4 +94,5 @@ if exist "%CF_CONFIG%" (
   start "Cloudflare Tunnel" cmd /k cloudflared tunnel run
 )
 
+echo [DONE] Launcher completed. Log: "%LOG_FILE%"
 exit /b 0
