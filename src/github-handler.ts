@@ -1,204 +1,210 @@
-import { env } from "cloudflare:workers";
-import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import { Octokit } from "octokit";
-import { fetchUpstreamAuthToken, getUpstreamAuthorizeUrl, type Props } from "./utils";
 import {
-	addApprovedClient,
-	bindStateToSession,
-	createOAuthState,
-	generateCSRFProtection,
-	isClientApproved,
-	OAuthError,
-	renderApprovalDialog,
-	validateCSRFToken,
-	validateOAuthState,
+  fetchUpstreamAuthToken,
+  getUpstreamAuthorizeUrl,
+  OAuthError,
+  type AuthRequest,
+} from "./utils";
+import {
+  addApprovedClient,
+  createOAuthState,
+  createSignedApprovalCookie,
+  getOAuthState,
+  getUserOAuthToken,
+  isClientApproved,
+  renderApprovalDialog,
+  saveUserOAuthToken,
+  validateOAuthClient,
 } from "./workers-oauth-utils";
 
-const app = new Hono<{ Bindings: Env & { OAUTH_PROVIDER: OAuthHelpers } }>();
-
-app.get("/authorize", async (c) => {
-	const oauthReqInfo = await c.env.OAUTH_PROVIDER.parseAuthRequest(c.req.raw);
-	const { clientId } = oauthReqInfo;
-	if (!clientId) {
-		return c.text("Invalid request", 400);
-	}
-
-	// Check if client is already approved
-	if (await isClientApproved(c.req.raw, clientId, env.COOKIE_ENCRYPTION_KEY)) {
-		// Skip approval dialog but still create secure state and bind to session
-		const { stateToken } = await createOAuthState(oauthReqInfo, c.env.OAUTH_KV);
-		const { setCookie: sessionBindingCookie } = await bindStateToSession(stateToken);
-		return redirectToGithub(c.req.raw, stateToken, { "Set-Cookie": sessionBindingCookie });
-	}
-
-	// Generate CSRF protection for the approval form
-	const { token: csrfToken, setCookie } = generateCSRFProtection();
-
-	return renderApprovalDialog(c.req.raw, {
-		client: await c.env.OAUTH_PROVIDER.lookupClient(clientId),
-		csrfToken,
-		server: {
-			description: "This is a demo MCP Remote Server using GitHub for authentication.",
-			logo: "https://avatars.githubusercontent.com/u/314135?s=200&v=4",
-			name: "Cloudflare GitHub MCP Server",
-		},
-		setCookie,
-		state: { oauthReqInfo },
-	});
-});
-
-app.post("/authorize", async (c) => {
-	try {
-		// Read form data once
-		const formData = await c.req.raw.formData();
-
-		// Validate CSRF token
-		validateCSRFToken(formData, c.req.raw);
-
-		// Extract state from form data
-		const encodedState = formData.get("state");
-		if (!encodedState || typeof encodedState !== "string") {
-			return c.text("Missing state in form data", 400);
-		}
-
-		let state: { oauthReqInfo?: AuthRequest };
-		try {
-			state = JSON.parse(atob(encodedState));
-		} catch (_e) {
-			return c.text("Invalid state data", 400);
-		}
-
-		if (!state.oauthReqInfo || !state.oauthReqInfo.clientId) {
-			return c.text("Invalid request", 400);
-		}
-
-		// Add client to approved list
-		const approvedClientCookie = await addApprovedClient(
-			c.req.raw,
-			state.oauthReqInfo.clientId,
-			c.env.COOKIE_ENCRYPTION_KEY,
-		);
-
-		// Create OAuth state and bind it to this user's session
-		const { stateToken } = await createOAuthState(state.oauthReqInfo, c.env.OAUTH_KV);
-		const { setCookie: sessionBindingCookie } = await bindStateToSession(stateToken);
-
-		// Set both cookies: approved client list + session binding
-		const headers = new Headers();
-		headers.append("Set-Cookie", approvedClientCookie);
-		headers.append("Set-Cookie", sessionBindingCookie);
-
-		return redirectToGithub(c.req.raw, stateToken, Object.fromEntries(headers));
-	} catch (error: any) {
-		console.error("POST /authorize error:", error);
-		if (error instanceof OAuthError) {
-			return error.toResponse();
-		}
-		// Unexpected non-OAuth error
-		return c.text(`Internal server error: ${error.message}`, 500);
-	}
-});
-
-async function redirectToGithub(
-	request: Request,
-	stateToken: string,
-	headers: Record<string, string> = {},
-) {
-	return new Response(null, {
-		headers: {
-			...headers,
-			location: getUpstreamAuthorizeUrl({
-				client_id: env.GITHUB_CLIENT_ID,
-				redirect_uri: new URL("/callback", request.url).href,
-				scope: "read:user",
-				state: stateToken,
-				upstream_url: "https://github.com/login/oauth/authorize",
-			}),
-		},
-		status: 302,
-	});
+export interface Props {
+  login: string;
+  name: string;
+  email: string;
+  accessToken: string;
 }
 
-/**
- * OAuth Callback Endpoint
- *
- * This route handles the callback from GitHub after user authentication.
- * It exchanges the temporary code for an access token, then stores some
- * user metadata & the auth token as part of the 'props' on the token passed
- * down to the client. It ends by redirecting the client back to _its_ callback URL
- *
- * SECURITY: This endpoint validates that the state parameter from GitHub
- * matches both:
- * 1. A valid state token in KV (proves it was created by our server)
- * 2. The __Host-CONSENTED_STATE cookie (proves THIS browser consented to it)
- *
- * This prevents CSRF attacks where an attacker's state token is injected
- * into a victim's OAuth flow.
- */
-app.get("/callback", async (c) => {
-	// Validate OAuth state with session binding
-	// This checks both KV storage AND the session cookie
-	let oauthReqInfo: AuthRequest;
-	let clearSessionCookie: string;
+const app = new Hono<{ Bindings: Env }>();
 
-	try {
-		const result = await validateOAuthState(c.req.raw, c.env.OAUTH_KV);
-		oauthReqInfo = result.oauthReqInfo;
-		clearSessionCookie = result.clearCookie;
-	} catch (error: any) {
-		if (error instanceof OAuthError) {
-			return error.toResponse();
-		}
-		// Unexpected non-OAuth error
-		return c.text("Internal server error", 500);
-	}
+function getGitHubAuthorizeUrl(env: Env, req: Request, state: string): string {
+  const redirectUri = new URL("/callback", req.url).toString();
+  return getUpstreamAuthorizeUrl({
+    upstream_url: "https://github.com/login/oauth/authorize",
+    client_id: env.GITHUB_CLIENT_ID,
+    scope: "read:user user:email",
+    redirect_uri: redirectUri,
+    state,
+  });
+}
 
-	if (!oauthReqInfo.clientId) {
-		return c.text("Invalid OAuth request data", 400);
-	}
+app.get("/authorize", async (c) => {
+  const url = new URL(c.req.url);
+  const authRequest: AuthRequest = {
+    response_type: url.searchParams.get("response_type") ?? "",
+    client_id: url.searchParams.get("client_id") ?? "",
+    redirect_uri: url.searchParams.get("redirect_uri") ?? "",
+    scope: url.searchParams.get("scope") ?? "read:user",
+    state: url.searchParams.get("state") ?? "",
+  };
 
-	// Exchange the code for an access token
-	const [accessToken, errResponse] = await fetchUpstreamAuthToken({
-		client_id: c.env.GITHUB_CLIENT_ID,
-		client_secret: c.env.GITHUB_CLIENT_SECRET,
-		code: c.req.query("code"),
-		redirect_uri: new URL("/callback", c.req.url).href,
-		upstream_url: "https://github.com/login/oauth/access_token",
-	});
-	if (errResponse) return errResponse;
+  if (authRequest.response_type !== "code") {
+    return new OAuthError(
+      400,
+      "unsupported_response_type",
+      "Only response_type=code is supported.",
+    ).toResponse();
+  }
 
-	// Fetch the user info from GitHub
-	const user = await new Octokit({ auth: accessToken }).rest.users.getAuthenticated();
-	const { login, name, email } = user.data;
+  const client = await validateOAuthClient(c.env, authRequest.client_id, authRequest.redirect_uri);
+  if (!client) {
+    return new OAuthError(
+      400,
+      "invalid_client",
+      "Invalid client_id or redirect_uri.",
+    ).toResponse();
+  }
 
-	// Return back to the MCP client a new token
-	const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
-		metadata: {
-			label: name,
-		},
-		// This will be available through getMcpAuthContext() in MCP handlers.
-		props: {
-			accessToken,
-			email,
-			login,
-			name,
-		} as Props,
-		request: oauthReqInfo,
-		scope: oauthReqInfo.scope,
-		userId: login,
-	});
+  const alreadyApproved = await isClientApproved(c.env, c.req.raw, authRequest.client_id);
+  const state = await createOAuthState(c.env, {
+    authRequest,
+    clientName: client.name,
+  });
 
-	// Clear the session binding cookie (one-time use) by creating response with headers
-	const headers = new Headers({ Location: redirectTo });
-	if (clearSessionCookie) {
-		headers.set("Set-Cookie", clearSessionCookie);
-	}
+  if (alreadyApproved) {
+    return Response.redirect(getGitHubAuthorizeUrl(c.env, c.req.raw, state), 302);
+  }
 
-	return new Response(null, {
-		status: 302,
-		headers,
-	});
+  return renderApprovalDialog(c.req.raw, {
+    clientId: authRequest.client_id,
+    clientName: client.name,
+    redirectUri: authRequest.redirect_uri,
+    scope: authRequest.scope,
+    state,
+  });
 });
 
-export { app as GitHubHandler };
+app.post("/approve", async (c) => {
+  const formData = await c.req.parseBody();
+  const state = typeof formData.state === "string" ? formData.state : "";
+  const decision = typeof formData.decision === "string" ? formData.decision : "deny";
+
+  const stored = await getOAuthState(c.env, state);
+  if (!stored) {
+    return new OAuthError(400, "invalid_grant", "Invalid or expired OAuth state.").toResponse();
+  }
+
+  const authRequest = stored.authRequest;
+  if (decision !== "approve") {
+    const redirectUrl = new URL(authRequest.redirect_uri);
+    redirectUrl.searchParams.set("error", "access_denied");
+    if (authRequest.state) {
+      redirectUrl.searchParams.set("state", authRequest.state);
+    }
+    return Response.redirect(redirectUrl.toString(), 302);
+  }
+
+  await addApprovedClient(c.env, c.req.raw, authRequest.client_id);
+  const cookieHeader = await createSignedApprovalCookie(c.env, authRequest.client_id);
+  const authorizeUrl = getGitHubAuthorizeUrl(c.env, c.req.raw, state);
+
+  const headers = new Headers({
+    Location: authorizeUrl,
+  });
+  if (cookieHeader) {
+    headers.set("Set-Cookie", cookieHeader);
+  }
+
+  return new Response(null, { status: 302, headers });
+});
+
+app.get("/callback", async (c) => {
+  const url = new URL(c.req.url);
+  const code = url.searchParams.get("code") ?? "";
+  const state = url.searchParams.get("state") ?? "";
+  const oauthError = url.searchParams.get("error");
+
+  if (oauthError) {
+    return new OAuthError(400, oauthError, "GitHub OAuth authorization failed.").toResponse();
+  }
+
+  if (!code || !state) {
+    return new OAuthError(
+      400,
+      "invalid_request",
+      "Missing code or state parameter.",
+    ).toResponse();
+  }
+
+  const stored = await getOAuthState(c.env, state);
+  if (!stored) {
+    return new OAuthError(400, "invalid_grant", "Invalid or expired OAuth state.").toResponse();
+  }
+
+  const redirectUri = new URL("/callback", c.req.url).toString();
+  const [accessToken, errResponse] = await fetchUpstreamAuthToken({
+    upstream_url: "https://github.com/login/oauth/access_token",
+    client_id: c.env.GITHUB_CLIENT_ID,
+    client_secret: c.env.GITHUB_CLIENT_SECRET,
+    code,
+    redirect_uri: redirectUri,
+  });
+
+  if (errResponse || !accessToken) {
+    return new OAuthError(
+      502,
+      "bad_gateway",
+      "Failed to exchange GitHub authorization code for access token.",
+    ).toResponse();
+  }
+
+  const octokit = new Octokit({ auth: accessToken });
+  const { data: user } = await octokit.rest.users.getAuthenticated();
+
+  const props: Props = {
+    login: user.login,
+    name: user.name ?? user.login,
+    email: user.email ?? "",
+    accessToken,
+  };
+
+  await saveUserOAuthToken(c.env, user.login, props);
+
+  const callbackUrl = new URL(stored.authRequest.redirect_uri);
+  callbackUrl.searchParams.set("code", code);
+  if (stored.authRequest.state) {
+    callbackUrl.searchParams.set("state", stored.authRequest.state);
+  }
+  callbackUrl.searchParams.set("user", user.login);
+
+  return Response.redirect(callbackUrl.toString(), 302);
+});
+
+app.get("/health", async (c) => {
+  const login = new URL(c.req.url).searchParams.get("user");
+  const tokenData = login ? await getUserOAuthToken(c.env, login) : null;
+  return c.json({
+    status: "ok",
+    authenticated_user: tokenData?.login ?? null,
+  });
+});
+
+app.all("*", async (c) => {
+  const pathname = new URL(c.req.url).pathname;
+  return c.json(
+    {
+      error: "not_found",
+      message: `No route matched for ${pathname}`,
+      endpoints: {
+        authorize: "/authorize",
+        approve: "/approve",
+        callback: "/callback",
+        mcp: "/mcp",
+        sse: "/sse",
+      },
+    },
+    404,
+  );
+});
+
+export default app;
