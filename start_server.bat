@@ -72,7 +72,11 @@ if errorlevel 1 (
       call :log "Installing Node dependencies with npm install..."
       npm install >> "%LOG_FILE%" 2>&1
       if errorlevel 1 (
-        call :log "[WARN] npm install returned non-zero exit code (see %LOG_FILE%)."
+        call :log "[WARN] npm install --legacy-peer-deps fallback..."
+        npm install --legacy-peer-deps >> "%LOG_FILE%" 2>&1
+        if errorlevel 1 (
+          call :log "[WARN] npm install failed even with --legacy-peer-deps (see %LOG_FILE%)."
+        )
       )
     )
   )
