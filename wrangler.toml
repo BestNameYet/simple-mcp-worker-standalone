@@ -1,13 +1,34 @@
-name = "simple-mcp-worker-standalone"
+name = "mcp-github-oauth"
 main = "src/index.ts"
-compatibility_date = "2026-04-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2025-03-10"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 [vars]
-MCP_SERVER_NAME = "simple-mcp-worker-standalone"
-MCP_SERVER_VERSION = "0.1.0"
+MCP_RESOURCE = "https://mcp-github-oauth.api-connector.workers.dev/mcp"
 
-# Configure private VPC service binding in Cloudflare dashboard or wrangler env when deploying:
-# [[services]]
-# binding = "VPC_TUNNEL_SERVICE"
-# service = "vpc-tunnel-service"
+[[vpc_services]]
+binding = "VPC_TUNNEL_SERVICE"
+service_id = "01a236cc-c93e-72c2-9b08-417a09fe08f2"
+remote = true
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "8663d26f383146148d328e45eeea6b3f"
+
+[durable_objects]
+bindings = [
+  { name = "MCP_OBJECT", class_name = "MyMCP" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MyMCP"]
+
+[ai]
+binding = "AI"
+
+[observability]
+enabled = true
+
+[dev]
+port = 8788
