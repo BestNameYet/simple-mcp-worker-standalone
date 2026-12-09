@@ -1,4 +1,4 @@
-import { McpAgent } from "agents/sem";
+import { McpAgent } from "agents/mcp";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Props } from "./github-handler";
 import { handleWorkerRequest } from "./router";

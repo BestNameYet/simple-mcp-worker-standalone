@@ -18,12 +18,12 @@ import {
   validateOAuthClient,
 } from "./workers-oauth-utils";
 
-export interface Props {
+export type Props = {
   login: string;
   name: string;
   email: string;
   accessToken: string;
-}
+};
 
 const app = new Hono<{ Bindings: Env }>();
 

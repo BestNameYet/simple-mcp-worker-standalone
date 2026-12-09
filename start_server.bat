@@ -50,13 +50,40 @@ for %%I in (python.exe python3.exe node.exe) do (
 )
 
 call :log "[3/5] Checking and installing missing dependencies..."
-where python >nul 2>nul
-if errorlevel 1 (
+set "PYTHON_EXE="
+set "PYTHON_ARGS="
+for /f "delims=" %%P in ('where python 2^>nul') do (
+  if not defined PYTHON_EXE (
+    echo %%P | findstr /I "WindowsApps" >nul
+    if errorlevel 1 (
+      "%%P" -c "import sys" >nul 2>nul
+      if not errorlevel 1 set "PYTHON_EXE=%%P"
+    )
+  )
+)
+if not defined PYTHON_EXE (
+  if exist "%LOCALAPPDATA%\Python\bin\python.exe" (
+    set "PYTHON_EXE=%LOCALAPPDATA%\Python\bin\python.exe"
+  )
+)
+if not defined PYTHON_EXE (
+  where py >nul 2>nul
+  if not errorlevel 1 (
+    py -3 -c "import sys" >nul 2>nul
+    if not errorlevel 1 (
+      set "PYTHON_EXE=py"
+      set "PYTHON_ARGS=-3"
+    )
+  )
+)
+
+if not defined PYTHON_EXE (
   call :log "[WARN] python not found on PATH."
 ) else (
+  call :log "Using Python: !PYTHON_EXE! !PYTHON_ARGS!"
   if exist "%SCRIPT_DIR%requirements.txt" (
     call :log "Installing Python dependencies from requirements.txt..."
-    python -m pip install -r "%SCRIPT_DIR%requirements.txt" >> "%LOG_FILE%" 2>&1
+    "!PYTHON_EXE!" !PYTHON_ARGS! -m pip install -r "%SCRIPT_DIR%requirements.txt" >> "%LOG_FILE%" 2>&1
     if errorlevel 1 (
       call :log "[WARN] pip install returned non-zero exit code (see %LOG_FILE%)."
     )
@@ -70,10 +97,10 @@ if errorlevel 1 (
   if exist "%SCRIPT_DIR%package.json" (
     if not exist "%SCRIPT_DIR%node_modules" (
       call :log "Installing Node dependencies with npm install..."
-      npm install >> "%LOG_FILE%" 2>&1
+      call npm install >> "%LOG_FILE%" 2>&1
       if errorlevel 1 (
         call :log "[WARN] npm install --legacy-peer-deps fallback..."
-        npm install --legacy-peer-deps >> "%LOG_FILE%" 2>&1
+        call npm install --legacy-peer-deps >> "%LOG_FILE%" 2>&1
         if errorlevel 1 (
           call :log "[WARN] npm install failed even with --legacy-peer-deps (see %LOG_FILE%)."
         )
@@ -89,13 +116,12 @@ if errorlevel 1 (
 
 call :log "[4/5] Starting MCP server on %MCP_HOST%:%MCP_PORT%..."
 if exist "%SCRIPT_DIR%src\server.py" (
-  where python >nul 2>nul
-  if errorlevel 1 (
-    call :fail 2 "src\server.py exists, but python was not found on PATH."
+  if not defined PYTHON_EXE (
+    call :fail 2 "src\server.py exists, but no working Python interpreter was found."
   )
-  start "MCP Server (%PORT%)" cmd /k "cd /d ""%SCRIPT_DIR%"" && python ""%SCRIPT_DIR%src\server.py"""
+  start "MCP Server (%PORT%)" cmd /k cd /d "%SCRIPT_DIR%" ^&^& "!PYTHON_EXE!" !PYTHON_ARGS! "%SCRIPT_DIR%src\server.py"
   if errorlevel 1 (
-    call :fail 3 "Failed to launch MCP Server window (python src\server.py)."
+    call :fail 3 "Failed to launch MCP Server window (src\server.py)."
   )
 ) else (
   where npm >nul 2>nul

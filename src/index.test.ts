@@ -1,7 +1,85 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
 import test from "node:test";
-import worker, { MyMCP } from "./index.ts";
+import { fileURLToPath } from "node:url";
 import type { VpcEnv } from "./vpc-client.ts";
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("cloudflare:")) {
+      return { shortCircuit: true, url: specifier };
+    }
+
+    if (
+      (specifier.startsWith("./") || specifier.startsWith("../")) &&
+      context.parentURL?.startsWith("file:") &&
+      !/\.(ts|mts|cts|js|mjs|cjs|json)$/i.test(specifier)
+    ) {
+      const candidateTs = new URL(`${specifier}.ts`, context.parentURL);
+      if (existsSync(fileURLToPath(candidateTs.href))) {
+        return nextResolve(`${specifier}.ts`, context);
+      }
+      const candidateIndexTs = new URL(`${specifier}/index.ts`, context.parentURL);
+      if (existsSync(fileURLToPath(candidateIndexTs.href))) {
+        return nextResolve(`${specifier}/index.ts`, context);
+      }
+    }
+
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === "cloudflare:workers") {
+      return {
+        shortCircuit: true,
+        format: "module",
+        source: `
+          export class DurableObject {
+            constructor(ctx, env) {
+              this.ctx = ctx;
+              this.env = env;
+            }
+          }
+          export class WorkerEntrypoint {
+            constructor(ctx, env) {
+              this.ctx = ctx;
+              this.env = env;
+            }
+          }
+          export const env = new Proxy(
+            {},
+            {
+              get(_target, prop) {
+                const globalEnv = globalThis.env;
+                return globalEnv ? globalEnv[prop] : undefined;
+              },
+            },
+          );
+        `,
+      };
+    }
+
+    if (url === "cloudflare:email") {
+      return {
+        shortCircuit: true,
+        format: "module",
+        source: `export class EmailMessage {}`,
+      };
+    }
+
+    if (url.startsWith("cloudflare:")) {
+      return {
+        shortCircuit: true,
+        format: "module",
+        source: ``,
+      };
+    }
+
+    return nextLoad(url, context);
+  },
+});
+
+const { default: worker, MyMCP } = await import("./index.ts");
 
 function createTestEnv(vpcFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>): Env & VpcEnv {
   return {
@@ -69,7 +147,14 @@ test("router forwards non-auth /mcp and /sse requests to MyMCP transport handler
 });
 
 test("MyMCP registers runbash tool and forwards command via VPC_TUNNEL_SERVICE", async () => {
-  const agent = new MyMCP({} as DurableObjectState, {} as Env);
+  const mockState = {
+    storage: {
+      sql: {
+        exec: () => [],
+      },
+    },
+  } as unknown as DurableObjectState;
+  const agent = new MyMCP(mockState, {} as Env);
   await agent.init();
 
   const registeredTools = (
@@ -77,7 +162,7 @@ test("MyMCP registers runbash tool and forwards command via VPC_TUNNEL_SERVICE",
       _registeredTools?: Record<
         string,
         {
-          handler: (
+          callback: (
             args: Record<string, unknown>,
             extra?: unknown,
           ) => Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>;
@@ -89,7 +174,7 @@ test("MyMCP registers runbash tool and forwards command via VPC_TUNNEL_SERVICE",
   assert.ok(registeredTools);
   assert.ok(registeredTools.runbash);
 
-  const missingBindingRes = await registeredTools.runbash.handler({ $: "pwd" });
+  const missingBindingRes = await registeredTools.runbash.callback({ $: "pwd" });
   assert.equal(missingBindingRes.isError, true);
   assert.match(missingBindingRes.content[0].text, /VPC_TUNNEL_SERVICE binding is missing/);
 
@@ -114,7 +199,7 @@ test("MyMCP registers runbash tool and forwards command via VPC_TUNNEL_SERVICE",
   globalWithCloudflare.env = env;
 
   try {
-    const res = await registeredTools.runbash.handler({ $: "cd /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone && pwd" });
+    const res = await registeredTools.runbash.callback({ $: "cd /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone && pwd" });
     assert.equal(res.isError, false);
     assert.equal(
       res.content[0].text,
@@ -139,4 +224,38 @@ test("MyMCP registers runbash tool and forwards command via VPC_TUNNEL_SERVICE",
       globalWithCloudflare.env = previousGlobalEnv;
     }
   }
+});
+
+test("router handles discovery, health, and OAuth validation routes", async () => {
+  const env = createTestEnv();
+  const ctx = {} as ExecutionContext;
+
+  const discoveryRes = await worker.fetch(
+    new Request("https://example.com/.well-known/oauth-authorization-server"),
+    env,
+    ctx,
+  );
+  assert.equal(discoveryRes.status, 200);
+  const discoveryJson = (await discoveryRes.json()) as Record<string, unknown>;
+  assert.equal(discoveryJson.authorization_endpoint, "https://example.com/authorize");
+  assert.equal(discoveryJson.token_endpoint, "https://example.com/token");
+
+  const healthRes = await worker.fetch(new Request("https://example.com/health"), env, ctx);
+  assert.equal(healthRes.status, 200);
+  const healthJson = (await healthRes.json()) as Record<string, unknown>;
+  assert.equal(healthJson.status, "ok");
+
+  const authorizeRes = await worker.fetch(
+    new Request("https://example.com/authorize?response_type=code"),
+    env,
+    ctx,
+  );
+  assert.equal(authorizeRes.status, 400);
+
+  const unauthMcpRes = await worker.fetch(
+    new Request("https://example.com/mcp", { method: "POST" }),
+    env,
+    ctx,
+  );
+  assert.equal(unauthMcpRes.status, 401);
 });

@@ -2,6 +2,7 @@
   "name": "simple-mcp-worker-standalone",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
@@ -9,12 +10,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.22.0",
+    "@modelcontextprotocol/sdk": "1.23.0",
     "agents": "^0.2.21",
-    "zod": "^3.23.8"
+    "ai": "^5.0.297",
+    "hono": "^4.13.24",
+    "octokit": "^5.0.7",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260401.0",
+    "@types/node": "^26.6.11",
     "typescript": "^5.7.2",
     "wrangler": "^4.0.0"
   }

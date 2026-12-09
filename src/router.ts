@@ -1,9 +1,6 @@
 import GitHubHandler from "./github-handler";
-import { exchangeCodeForToken } from "./utils";
 import {
   clientAuth,
-  handleApproval,
-  handleClientAuthorization,
   handleDiscovery,
   handleToken,
 } from "./workers-oauth-utils";
@@ -25,16 +22,12 @@ export async function handleWorkerRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
 
-  if (url.pathname === "/authorize") {
-    return handleClientAuthorization(request, env, ctx);
-  }
-
-  if (url.pathname === "/callback") {
-    return exchangeCodeForToken(request, env, ctx);
-  }
-
-  if (url.pathname === "/approve") {
-    return handleApproval(request, env, ctx);
+  if (
+    url.pathname === "/authorize" ||
+    url.pathname === "/callback" ||
+    url.pathname === "/approve"
+  ) {
+    return GitHubHandler.fetch(request, env, ctx);
   }
 
   if (url.pathname === "/token") {
@@ -45,17 +38,18 @@ export async function handleWorkerRequest(
     return handleDiscovery(request, env, ctx);
   }
 
-  const authResult = await clientAuth(request, env, ctx);
-  if (authResult) {
-    return authResult;
-  }
+  const isSseRoute = url.pathname === "/sse" || url.pathname.startsWith("/sse/");
+  const isMcpRoute = url.pathname === "/mcp" || url.pathname.startsWith("/mcp/");
 
-  if (url.pathname === "/sse" || url.pathname.startsWith("/sse/")) {
-    return mcp.serveSSE("/sse").fetch(request, env, ctx);
-  }
+  if (isSseRoute || isMcpRoute) {
+    const authResult = await clientAuth(request, env, ctx);
+    if (authResult) {
+      return authResult;
+    }
 
-  if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) {
-    return mcp.serve("/mcp").fetch(request, env, ctx);
+    return isSseRoute
+      ? mcp.serveSSE("/sse").fetch(request, env, ctx)
+      : mcp.serve("/mcp").fetch(request, env, ctx);
   }
 
   return GitHubHandler.fetch(request, env, ctx);
