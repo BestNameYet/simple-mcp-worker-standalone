@@ -15,7 +15,7 @@ import uvicorn
 app = FastAPI(title="Simple MCP Server", version="0.1.0")
 
 RUNBASH_TOOL_NAME = "runbash"
-DEFAULT_TIMEOUT_SECONDS = 60.0
+DEFAULT_TIMEOUT_SECONDS = 300.0
 
 _TOOLS: list[dict[str, Any]] = [
     {

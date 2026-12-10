@@ -4,3 +4,4 @@ __pycache__/
 *.py[cod]
 start_server.log
 worker-configuration.d.ts
+backups/
