@@ -7,10 +7,13 @@ export function registerRunbashTool(server: McpServer): void {
   server.tool(
     "runbash",
     {
-      $: z.string().describe("Bash command line to execute"),
+      $: z
+        .string()
+        .refine((value) => value.trim().length > 0, "Command must not be empty or whitespace")
+        .describe("Non-empty Bash command line to execute"),
     },
     async ({ $ }) => {
-      const { text, isError } = await callBackendTool(env, "runbash", { $ });
+      const { text, isError, structuredContent } = await callBackendTool(env, "runbash", { $ });
       return {
         content: [
           {
@@ -18,6 +21,7 @@ export function registerRunbashTool(server: McpServer): void {
             text,
           },
         ],
+        ...(structuredContent ? { structuredContent } : {}),
         isError,
       };
     }

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import type { VpcEnv } from "./vpc-client.ts";
+import { callBackendTool, type VpcEnv } from "./vpc-client.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -258,4 +258,85 @@ test("router handles discovery, health, and OAuth validation routes", async () =
     ctx,
   );
   assert.equal(unauthMcpRes.status, 401);
+});
+
+test("child backend client handles ping and response events delivered in one SSE chunk", async () => {
+  const envelope = {
+    jsonrpc: "2.0",
+    id: 123,
+    result: {
+      content: [{ type: "text", text: "child completed" }],
+      structuredContent: { ok: true, status: "succeeded", exitCode: 0 },
+      isError: false,
+    },
+  };
+  const sse = "event: ping\ndata: {}\n\nevent: response\ndata: " + JSON.stringify(envelope) + "\n\n";
+  const output = await callBackendTool(
+    createTestEnv(async () => new Response(sse, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    })),
+    "runbash",
+    { $: "child printf done" },
+  );
+  assert.equal(output.isError, false);
+  assert.equal(output.text, "child completed");
+  assert.deepEqual(output.structuredContent, { ok: true, status: "succeeded", exitCode: 0 });
+});
+
+test("child backend client handles CRLF split across SSE chunks", async () => {
+  const envelope = {
+    jsonrpc: "2.0",
+    id: 124,
+    result: { content: [{ type: "text", text: "split response" }], isError: false },
+  };
+  const chunks = [
+    "event: ping\r",
+    "\ndata: {}\r\n\r\nevent: response\r\ndata: " + JSON.stringify(envelope) + "\r\n\r\n",
+  ];
+  const output = await callBackendTool(
+    createTestEnv(async () => new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    }), { status: 200, headers: { "Content-Type": "text/event-stream" } })),
+    "runbash",
+    { $: "child true" },
+  );
+  assert.equal(output.text, "split response");
+  assert.equal(output.isError, false);
+});
+test("callBackendTool normalizes transport error, HTTP error, and invalid SSE response", async () => {
+  const transportFail = await callBackendTool(
+    createTestEnv(async () => {
+      throw new Error("socket closed");
+    }),
+    "runbash",
+    { $: "printf test" },
+  );
+  assert.equal(transportFail.isError, true);
+  assert.equal((transportFail.structuredContent?.error as { code?: string })?.code, "backend_transport_error");
+
+  const httpFail = await callBackendTool(
+    createTestEnv(async () => new Response("upstream down", { status: 502, statusText: "Bad Gateway" })),
+    "runbash",
+    { $: "printf test" },
+  );
+  assert.equal(httpFail.isError, true);
+  assert.equal((httpFail.structuredContent?.error as { code?: string })?.code, "backend_http_error");
+
+  const missingResponseEvent = await callBackendTool(
+    createTestEnv(
+      async () =>
+        new Response("event: ping\ndata: {}\n\n", {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    ),
+    "runbash",
+    { $: "child printf test" },
+  );
+  assert.equal(missingResponseEvent.isError, true);
+  assert.equal((missingResponseEvent.structuredContent?.error as { code?: string })?.code, "backend_response_error");
 });
