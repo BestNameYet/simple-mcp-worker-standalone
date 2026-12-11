@@ -230,12 +230,19 @@ class ChildRuntimeAndTelemetryContractTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("cleanup_errors", cleanup_res["error"])
             self.assertIn("killpg denied", cleanup_res["error"]["cleanup_errors"][0])
 
-    async def test_windows_launch_options_use_imported_subprocess_module(self) -> None:
-        captured_kwargs: dict[str, object] = {}
+    async def test_windows_launch_options_and_taskkill_process_tree_termination(self) -> None:
+        captured_launch_kwargs: dict[str, object] = {}
+        exec_calls: list[tuple[object, ...]] = []
 
         class FakeStream:
             async def read(self, _n: int) -> bytes:
                 return b""
+
+        class FakeKiller:
+            returncode = 0
+
+            async def wait(self) -> int:
+                return 0
 
         class FakeProc:
             pid = 43210
@@ -249,8 +256,11 @@ class ChildRuntimeAndTelemetryContractTests(unittest.IsolatedAsyncioTestCase):
             def kill(self) -> None:
                 pass
 
-        async def fake_exec(*_args, **kwargs):
-            captured_kwargs.update(kwargs)
+        async def fake_exec(*args, **kwargs):
+            exec_calls.append(args)
+            if args and args[0] == "taskkill":
+                return FakeKiller()
+            captured_launch_kwargs.update(kwargs)
             return FakeProc()
 
         with (
@@ -260,7 +270,52 @@ class ChildRuntimeAndTelemetryContractTests(unittest.IsolatedAsyncioTestCase):
         ):
             res = await server._run_child_process("echo win")
         self.assertTrue(res["ok"])
-        self.assertEqual(captured_kwargs.get("creationflags"), 512)
+        self.assertEqual(captured_launch_kwargs.get("creationflags"), 512)
+        self.assertIn(("taskkill", "/F", "/T", "/PID", "43210"), exec_calls)
+
+    async def test_windows_taskkill_failure_falls_back_to_process_kill_on_timeout(self) -> None:
+        killed = False
+
+        class FakeStream:
+            async def read(self, _n: int) -> bytes:
+                return b""
+
+        class FakeKillerFail:
+            returncode = 1
+
+            async def wait(self) -> int:
+                return 1
+
+        class FakeSlowProc:
+            pid = 43211
+            returncode = None
+            stdout = FakeStream()
+            stderr = FakeStream()
+
+            async def wait(self) -> int:
+                if self.returncode is None:
+                    await asyncio.sleep(5)
+                return self.returncode
+
+            def kill(self) -> None:
+                nonlocal killed
+                killed = True
+                self.returncode = -9
+
+        async def fake_exec(*args, **_kwargs):
+            if args and args[0] == "taskkill":
+                return FakeKillerFail()
+            return FakeSlowProc()
+
+        with (
+            patch.object(server.os, "name", "nt"),
+            patch.object(server.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True),
+            patch("server.asyncio.create_subprocess_exec", side_effect=fake_exec),
+        ):
+            res = await server._run_child_process("sleep 5", timeout=0.02)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "timed_out")
+        self.assertTrue(killed)
 
 
 if __name__ == "__main__":

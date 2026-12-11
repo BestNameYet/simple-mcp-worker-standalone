@@ -193,8 +193,20 @@ async def _run_child_process(command: str, timeout: float = DEFAULT_TIMEOUT_SECO
             if os.name != "nt":
                 # start_new_session makes the child PID its process-group ID.
                 os.killpg(process.pid, signal.SIGKILL)
-            elif process.returncode is None:
-                process.kill()
+            else:
+                killer = await asyncio.create_subprocess_exec(
+                    "taskkill",
+                    "/F",
+                    "/T",
+                    "/PID",
+                    str(process.pid),
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await killer.wait()
+                if killer.returncode != 0 and process.returncode is None:
+                    process.kill()
         except ProcessLookupError:
             pass
         except Exception as exc:
