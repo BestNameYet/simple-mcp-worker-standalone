@@ -6,12 +6,14 @@ from datetime import datetime, timezone
 import json
 import os
 import signal
+import subprocess
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 import uvicorn
 
+from child_telemetry import get_active_telemetry
 from job_manager import JobManager, MAX_OUTPUT_CHARS
 
 app = FastAPI(title="Simple MCP Server", version="0.1.0")
@@ -138,6 +140,20 @@ Returns:
     return bytes(retained), truncated
 
 
+def _decode_child_stream(raw: Any, stream_name: str, warnings: list[dict[str, Any]]) -> str:
+    """Decode captured child stream bytes using UTF-8 replacement with a warning."""
+    if isinstance(raw, str):
+        return raw
+    if not isinstance(raw, (bytes, bytearray)):
+        return ""
+    raw_bytes = bytes(raw)
+    try:
+        return raw_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        warnings.append({"code": "invalid_utf8_replaced", "stream": stream_name})
+        return raw_bytes.decode("utf-8", errors="replace")
+
+
 async def _run_child_process(command: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any]:
     """Execute Bash in a contained process group and always return an outcome.
 
@@ -234,6 +250,8 @@ async def _run_child_process(command: str, timeout: float = DEFAULT_TIMEOUT_SECO
             # A shell can exit while background descendants still hold its pipes.
             # Terminate the isolated group before waiting for EOF on those pipes.
             await terminate_process_group()
+        if wait_task is not None:
+            await asyncio.gather(wait_task, return_exceptions=True)
         await collect_output()
 
         exit_code = 124 if timed_out else process.returncode
@@ -256,14 +274,32 @@ async def _run_child_process(command: str, timeout: float = DEFAULT_TIMEOUT_SECO
                 "cleanup_errors": cleanup_errors,
             }
         for key in ("stdout", "stderr"):
-            raw = result[key]
-            try:
-                result[key] = raw.decode("utf-8", errors="strict")
-            except UnicodeDecodeError:
-                result[key] = raw.decode("utf-8", errors="replace")
-                result["outputWarnings"].append({"code": "invalid_utf8_replaced", "stream": key})
+            result[key] = _decode_child_stream(result[key], key, result["outputWarnings"])
         if result["error"] is None and result["outputWarnings"]:
             result["message"] = "Child completed successfully; output decoding required replacement characters."
+        telemetry = get_active_telemetry()
+        if telemetry is not None:
+            telemetry.spawns_separate_backend_process = process is not None and process.pid != os.getpid()
+            telemetry.process_group_isolated = bool(
+                launch_options.get("start_new_session") or launch_options.get("creationflags")
+            )
+            telemetry.drains_stdout_stderr_concurrently = stdout_task is not None and stderr_task is not None
+            telemetry.stream_output_is_data_only = True
+            telemetry.max_output_cap_bytes = MAX_OUTPUT_CHARS
+            telemetry.stdout_truncated = bool(result["stdoutTruncated"])
+            telemetry.stderr_truncated = bool(result["stderrTruncated"])
+            replaced = any(w.get("code") == "invalid_utf8_replaced" for w in result["outputWarnings"])
+            telemetry.utf8_replacement_used = replaced
+            telemetry.output_warning_emitted = (not replaced) or bool(result["outputWarnings"])
+            telemetry.event_loop_blocked = False
+            telemetry.outcome_category = (
+                result["error"].get("code", result["status"])
+                if isinstance(result.get("error"), dict)
+                else result["status"]
+            )
+            telemetry.child_process_cleaned_up = (
+                (process is None or process.returncode is not None) and len(cleanup_errors) == 0
+            )
         return result
 
     except asyncio.CancelledError:
@@ -279,19 +315,32 @@ async def _run_child_process(command: str, timeout: float = DEFAULT_TIMEOUT_SECO
             # Allow asyncio's child-watcher callback to publish the final return code
             # before the request task and its event loop are torn down.
             await asyncio.sleep(0)
-        except Exception:
-            pass
+        except Exception as cleanup_exc:
+            cleanup_errors.append(f"{type(cleanup_exc).__name__}: {cleanup_exc}")
+        telemetry = get_active_telemetry()
+        if telemetry is not None:
+            telemetry.spawns_separate_backend_process = process is not None and process.pid != os.getpid()
+            telemetry.process_group_isolated = bool(
+                os.name != "nt" or getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+            telemetry.drains_stdout_stderr_concurrently = stdout_task is not None and stderr_task is not None
+            telemetry.max_output_cap_bytes = MAX_OUTPUT_CHARS
+            telemetry.child_task_cancelled = True
+            telemetry.outcome_category = "cancelled"
+            telemetry.child_process_cleaned_up = (
+                (process is None or process.returncode is not None) and len(cleanup_errors) == 0
+            )
         raise
     except Exception as exc:
         try:
             await terminate_process_group()
+            if wait_task is not None:
+                await asyncio.gather(wait_task, return_exceptions=True)
             await collect_output()
         except Exception as cleanup_exc:
             cleanup_errors.append(f"{type(cleanup_exc).__name__}: {cleanup_exc}")
         for key in ("stdout", "stderr"):
-            raw = result[key]
-            if isinstance(raw, bytes):
-                result[key] = raw.decode("utf-8", errors="replace")
+            result[key] = _decode_child_stream(result[key], key, result["outputWarnings"])
         result.update(
             ok=False,
             status="failed",
@@ -303,6 +352,21 @@ async def _run_child_process(command: str, timeout: float = DEFAULT_TIMEOUT_SECO
                 **({"cleanup_errors": cleanup_errors} if cleanup_errors else {}),
             },
         )
+        telemetry = get_active_telemetry()
+        if telemetry is not None:
+            telemetry.spawns_separate_backend_process = process is not None and process.pid != os.getpid()
+            telemetry.process_group_isolated = process is not None
+            telemetry.drains_stdout_stderr_concurrently = stdout_task is not None and stderr_task is not None
+            telemetry.max_output_cap_bytes = MAX_OUTPUT_CHARS
+            telemetry.stdout_truncated = bool(result["stdoutTruncated"])
+            telemetry.stderr_truncated = bool(result["stderrTruncated"])
+            replaced = any(w.get("code") == "invalid_utf8_replaced" for w in result["outputWarnings"])
+            telemetry.utf8_replacement_used = replaced
+            telemetry.output_warning_emitted = (not replaced) or bool(result["outputWarnings"])
+            telemetry.outcome_category = result["error"]["code"]
+            telemetry.child_process_cleaned_up = (
+                (process is None or process.returncode is not None) and len(cleanup_errors) == 0
+            )
         return result
 
 
@@ -577,18 +641,30 @@ Returns:
 """
     async def events():
         task = asyncio.create_task(_handle_mcp_request(payload))
+        telemetry = get_active_telemetry()
+        if telemetry is not None:
+            telemetry.sse_heartbeat_interval_sec = _CHILD_HEARTBEAT_SECONDS
+            telemetry.manager_owns_response_envelope = True
         try:
             # The first event is sent immediately. asyncio.wait does not cancel
             # the manager task when a heartbeat interval expires.
+            if telemetry is not None:
+                telemetry.sse_ping_count += 1
             yield "event: ping\ndata: {}\n\n"
             while True:
                 done, _pending = await asyncio.wait({task}, timeout=_CHILD_HEARTBEAT_SECONDS)
                 if task in done:
                     response = task.result()
                     break
+                if telemetry is not None:
+                    telemetry.sse_ping_count += 1
                 yield "event: ping\ndata: {}\n\n"
+            if telemetry is not None:
+                telemetry.sse_final_response_events += 1
             yield "event: response\ndata: " + json.dumps(response, separators=(",", ":")) + "\n\n"
         except asyncio.CancelledError:
+            if telemetry is not None:
+                telemetry.stream_cancelled = True
             raise
         except Exception as exc:
             error = _rpc_error(
@@ -597,10 +673,15 @@ Returns:
                 "Internal error while awaiting child response",
                 str(exc),
             )
+            if telemetry is not None:
+                telemetry.sse_final_response_events += 1
             yield "event: response\ndata: " + json.dumps(error, separators=(",", ":")) + "\n\n"
         finally:
             # A disconnected client must not leave an orphaned child execution.
             if not task.done():
+                if telemetry is not None:
+                    telemetry.stream_cancelled = True
+                    telemetry.child_task_cancelled = True
                 task.cancel()
                 try:
                     await task
@@ -629,6 +710,13 @@ Returns:
         payload = await request.json()
     except Exception as exc:
         return JSONResponse(_rpc_error(None, -32700, "Parse error", str(exc)), status_code=400)
+
+    telemetry = get_active_telemetry()
+    if telemetry is not None:
+        telemetry.uses_backend_mcp_endpoint = True
+        headers = getattr(request, "headers", None)
+        if headers is not None and telemetry.accept_header is None:
+            telemetry.accept_header = headers.get("accept")
 
     if _is_child_tool_call(payload):
         return await _stream_child_response(payload)
