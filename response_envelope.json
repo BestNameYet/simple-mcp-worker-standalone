@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "operation": "submit",
+  "input": {
+    "$": "python3 /tmp/commit_envelope_change.py"
+  },
+  "job_id": "d5a5b6d8ea4e467c8bc19772df48d1d0",
+  "status": "dispatching",
+  "message": "Dispatcher claimed the sole execution attempt.",
+  "validation": {
+    "status": "success",
+    "message": "runbash request validated successfully."
+  },
+  "created_at": "2026-12-12T10:12:12.169669+00:00",
+  "bulletins": [
+    {
+      "topic": "retrieve_job",
+      "helpers": [
+        {
+          "template": "jobs <job_id>",
+          "example": "jobs d5a5b6d8ea4e467c8bc19772df48d1d0"
+        }
+      ]
+    },
+    {
+      "topic": "no_dispatch_mode",
+      "helpers": [
+        {
+          "template": "child <command>",
+          "example": "child python3 /tmp/commit_envelope_change.py"
+        }
+      ]
+    }
+  ]
+}
