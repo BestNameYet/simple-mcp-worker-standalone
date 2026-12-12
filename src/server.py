@@ -464,7 +464,9 @@ async def _execute_runbash(name: str, arguments: Any) -> tuple[dict[str, Any], b
                        "message": f"No job found for job_id '{job_id}'."}
             return ({"content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
                      "structuredContent": payload, "isError": True}, True)
-        payload = {"ok": True, "operation": "jobs", **record}
+        bulletins ={"bulletins":[{"topic":"retrieve_job","helpers":[{"template":"jobs <job_id>"]},{"topic":"no_dispatch_mode","helpers":[{"template":"child <command>"]}]}
+
+        payload = {"ok": True, "operation": "jobs", **record, bulletins}
         return ({"content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
                  "structuredContent": payload, "isError": False}, False)
 
