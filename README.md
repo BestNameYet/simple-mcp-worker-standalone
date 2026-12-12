@@ -30,9 +30,8 @@ The detached supervisor and Bash process are backend-internal processes. They ar
 
 Pass command strings in the `runbash` `{ "$": "<command>" }` payload through the same `VPC_TUNNEL_SERVICE` -> FastAPI `/mcp` ingress path:
 
-- **Retrieve a job (`jobs <job_id>`):** Call `runbash` with `{ "$": "jobs <job_id>" }` to retrieve the committed SQLite job record through the backend `/mcp` endpoint. Standalone `jobs` returns unretrieved jobs; other retrieval syntax fails.
+- **Retrieve a job (`jobs <job_id>`):** Call `runbash` with `{ "$": "jobs <job_id>" }` to retrieve the committed SQLite job record through the backend `/mcp` endpoint.
 - **Run a no-dispatch command (`child <command>`):** Call `runbash` with `{ "$": "child <command>" }` to execute the command on the backend host without durable job dispatch and return the completed result through the internal SSE response on that same tunneled request.
-- **Durable job submission (any other command):** Any other `{ "$": "<command>" }` input creates a SQLite job record and starts the detached backend supervisor, returning an initial acknowledgement over the tunnel.
 
 ## Local Development & Typecheck
 
