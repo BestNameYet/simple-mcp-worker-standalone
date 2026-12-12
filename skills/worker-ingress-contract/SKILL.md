@@ -1,32 +1,20 @@
 ---
 name: worker-ingress-contract
-description: Enforces and verifies the Cloudflare Worker runbash ingress, VPC tunnel routing, SSE vs. JSON Accept negotiation, result preservation, and structured error normalization contract from FEATURE.md.
+description: Enforces durable runbash ingress, payload validation, job allocation, and downstream forwarding rules for worker-ingress-contract. Use when reviewing or validating worker ingress behavior, payload forwarding, or job allocation contracts on feature/durable-runbash-jobs.
 ---
 
 # Worker Ingress Contract
 
-## Overview
+Enforces the worker ingress boundary for durable `runbash` execution in `BestNameYet/simple-mcp-worker-standalone`.
 
-This skill packages the Cloudflare Worker ingress and transport contract (`src/tools/runbash.ts` and `src/vpc-client.ts`) from `FEATURE.md` using a declarative `requirements.json` specification (`spec.schema.json`), typed resolver schema (`scripts/schema.py`), total evaluator (`scripts/evaluator.py`), and fixture tests.
+## Scope & Responsibilities
 
-## Bundle Layout
+- **Worker Ingress:** Validates incoming payload structure at the ingress boundary, assigns durable job identifiers downstream upon acceptance, and forwards accepted payloads without executing raw shell commands directly in ingress handlers.
+- **Test Authoring Boundary (`test_<feature>.py`):** Writing `test_<feature>.py` belongs to the implementer's scope during or after feature implementation against the set of implemented files. It should almost never be created *a priori*. At most, `references/requirements.json` may define a structural shape reference for `test_<feature>.py`.
 
-- `SKILL.md`: Contract rules and workflow.
-- `references/requirements.json`: Declarative specification conforming to `requirements-compiler` (`spec.schema.json` + `enumerations.json`).
-- `scripts/schema.py`: Frozen `WorkerIngressContext`, `RequirementResolution`, 8 `resolve_<key>` functions, and `WORKER_INGRESS_CONTRACT_REQUIREMENTS_SCHEMA`.
-- `scripts/evaluator.py`: Total non-short-circuiting runner returning the 5 typed summary keys.
-- `scripts/test_worker_ingress.py`: Unit tests verifying passing JSON/SSE contexts and failing violation contexts.
+## Contract Artifacts
 
-## Operational Rules
-
-1. **Non-empty command validation:** Validate a non-empty command string (`$`) before forwarding.
-2. **Single VPC tunnel endpoint:** Forward all `runbash` operations through `VPC_TUNNEL_SERVICE` to `http://vpc-tunnel.internal/mcp` (`POST /mcp`).
-3. **Mode-scoped Accept header:** Request `Accept: text/event-stream` only for `child ` commands; request `Accept: application/json` for durable submissions and `jobs` lookups.
-4. **Stateless transport:** Never spawn local OS processes or maintain independent job status in the Worker.
-5. **Result and error fidelity:** Preserve `text`, `isError`, and `structuredContent`, ignore SSE heartbeats as tool content, and normalize missing binding, transport, HTTP, RPC, and response errors into structured tool errors.
-
-## Workflow
-
-1. Inspect `references/requirements.json` to review the 8 atomic contract requirements.
-2. Collect observed Worker request/response fields into `WorkerIngressContext` (`scripts/schema.py`).
-3. Run `python3 scripts/evaluator.py` and `python3 -m unittest scripts/test_worker_ingress.py -v` to verify conformance.
+- `references/requirements.json`: Declarative ingress requirements and optional test shape reference.
+- `scripts/schema.py`: Validation schema for ingress requirements and shape constraints.
+- `scripts/evaluator.py`: Evaluates candidate payloads and contract compliance.
+- `scripts/test_worker_ingress.py`: Unit and contract checks for the ingress contract scripts.
