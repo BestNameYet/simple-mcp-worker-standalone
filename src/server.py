@@ -514,25 +514,8 @@ async def _execute_runbash(name: str, arguments: Any) -> tuple[dict[str, Any], b
         "status": job["status"],
         "message": job["message"],
         "validation": {"status": validation["status"], "message": validation["message"]},
-        "bulletins": [
-            {
-                "topic": "retrieve_job",
-                "helpers": [
-                    {
-                        "template": "jobs <job_id>",
-                    },
-                ],
-            },
-            {
-                "topic": "no_dispatch_mode",
-                "helpers": [
-                    {
-                        "template": "child <command>",
-                    },
-                ],
-            },
-        ],
-        "created_at": job["created_at"],
+        "bulletins":[{"topic":"retrieve_job","helpers":[{"template":"jobs <job_id>"}]},{"topic":"no_dispatch_mode","helpers":[{"template":"child <command>"}]}],
+        "created_at": job["created_at"]
     }
     if not validation["valid"]:
         payload["error"] = validation["error"]
