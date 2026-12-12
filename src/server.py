@@ -466,7 +466,7 @@ async def _execute_runbash(name: str, arguments: Any) -> tuple[dict[str, Any], b
                      "structuredContent": payload, "isError": True}, True)
         bulletins ={"bulletins":[{"topic":"retrieve_job","helpers":[{"template":"jobs <job_id>"]},{"topic":"no_dispatch_mode","helpers":[{"template":"child <command>"]}]}
 
-        payload = {"ok": True, "operation": "jobs", **record, bulletins}
+        payload = {"ok": True, "operation": "jobs", **record, "bulletins":bulletins}
         return ({"content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
                  "structuredContent": payload, "isError": False}, False)
 
