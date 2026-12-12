@@ -1,0 +1,148 @@
+{
+  "feature": "worker_ingress_contract",
+  "source": "FEATURE.md",
+  "repository": "BestNameYet/simple-mcp-worker-standalone",
+  "branch": "feature/durable-runbash-jobs",
+  "context": {
+    "name": "WorkerIngressContext",
+    "fields": [
+      { "name": "command", "type": "str" },
+      { "name": "non_empty_command_validated", "type": "bool", "default": true },
+      { "name": "uses_vpc_tunnel_binding", "type": "bool", "default": true },
+      { "name": "backend_endpoint", "type": "str", "default": "http://vpc-tunnel.internal/mcp" },
+      { "name": "accept_header", "type": "str", "default": "application/json" },
+      { "name": "is_child_command", "type": "bool", "default": false },
+      { "name": "spawns_local_os_process", "type": "bool", "default": false },
+      { "name": "maintains_independent_job_status", "type": "bool", "default": false },
+      { "name": "preserves_text", "type": "bool", "default": true },
+      { "name": "preserves_is_error", "type": "bool", "default": true },
+      { "name": "preserves_structured_content", "type": "bool", "default": true },
+      { "name": "sse_heartbeats_ignored_as_tool_content", "type": "bool", "default": true },
+      { "name": "normalizes_failures_to_tool_error", "type": "bool", "default": true }
+    ]
+  },
+  "requirements": [
+    {
+      "key": "non_empty_command_validation",
+      "section": "ingress_and_routing",
+      "predicate": {
+        "op": "and",
+        "args": [
+          { "op": "is_true", "field": "non_empty_command_validated" },
+          { "op": "non_empty_str", "field": "command" }
+        ]
+      },
+      "resolved_value": [
+        { "key": "command_validated<bool>", "source": "non_empty_command_validated" },
+        { "key": "command<str>", "source": "command" }
+      ],
+      "evidence": "Worker validates a non-empty command string ($) before forwarding."
+    },
+    {
+      "key": "single_vpc_tunnel_mcp_endpoint",
+      "section": "ingress_and_routing",
+      "predicate": {
+        "op": "and",
+        "args": [
+          { "op": "is_true", "field": "uses_vpc_tunnel_binding" },
+          { "op": "eq", "field": "backend_endpoint", "value": "http://vpc-tunnel.internal/mcp" }
+        ]
+      },
+      "resolved_value": [
+        { "key": "uses_vpc_tunnel_binding<bool>", "source": "uses_vpc_tunnel_binding" },
+        { "key": "backend_endpoint<str>", "source": "backend_endpoint" }
+      ],
+      "evidence": "Worker forwards every runbash call through VPC_TUNNEL_SERVICE to POST /mcp."
+    },
+    {
+      "key": "sse_accept_header_for_child_only",
+      "section": "ingress_and_routing",
+      "predicate": {
+        "op": "and",
+        "args": [
+          {
+            "op": "implies",
+            "antecedent": { "op": "is_true", "field": "is_child_command" },
+            "consequent": { "op": "eq", "field": "accept_header", "value": "text/event-stream" }
+          },
+          {
+            "op": "implies",
+            "antecedent": { "op": "is_false", "field": "is_child_command" },
+            "consequent": { "op": "eq", "field": "accept_header", "value": "application/json" }
+          }
+        ]
+      },
+      "resolved_value": [
+        { "key": "is_child_command<bool>", "source": "is_child_command" },
+        { "key": "accept_header<str>", "source": "accept_header" }
+      ],
+      "evidence": "Worker requests text/event-stream only for child calls and application/json otherwise."
+    },
+    {
+      "key": "no_local_worker_os_process",
+      "section": "process_isolation",
+      "predicate": { "op": "is_false", "field": "spawns_local_os_process" },
+      "resolved_value": [
+        { "key": "spawns_local_os_process<bool>", "source": "spawns_local_os_process" }
+      ],
+      "evidence": "Worker never spawns local or OS processes."
+    },
+    {
+      "key": "no_independent_worker_job_status",
+      "section": "state_authority",
+      "predicate": { "op": "is_false", "field": "maintains_independent_job_status" },
+      "resolved_value": [
+        { "key": "maintains_independent_job_status<bool>", "source": "maintains_independent_job_status" }
+      ],
+      "evidence": "Worker acts purely as transport/presentation and does not maintain independent job status."
+    },
+    {
+      "key": "preserves_backend_mcp_result_fields",
+      "section": "response_forwarding",
+      "predicate": {
+        "op": "and",
+        "args": [
+          { "op": "is_true", "field": "preserves_text" },
+          { "op": "is_true", "field": "preserves_is_error" },
+          { "op": "is_true", "field": "preserves_structured_content" }
+        ]
+      },
+      "resolved_value": [
+        { "key": "preserves_text<bool>", "source": "preserves_text" },
+        { "key": "preserves_is_error<bool>", "source": "preserves_is_error" },
+        { "key": "preserves_structured_content<bool>", "source": "preserves_structured_content" }
+      ],
+      "evidence": "Worker preserves text, isError, and structuredContent from the backend response."
+    },
+    {
+      "key": "ignores_sse_heartbeats_as_tool_content",
+      "section": "response_forwarding",
+      "predicate": {
+        "op": "implies",
+        "antecedent": { "op": "is_true", "field": "is_child_command" },
+        "consequent": { "op": "is_true", "field": "sse_heartbeats_ignored_as_tool_content" }
+      },
+      "resolved_value": [
+        { "key": "is_child_command<bool>", "source": "is_child_command" },
+        { "key": "sse_heartbeats_ignored<bool>", "source": "sse_heartbeats_ignored_as_tool_content" }
+      ],
+      "evidence": "Worker consumes SSE heartbeat events and ignores them as tool content."
+    },
+    {
+      "key": "normalizes_transport_and_rpc_failures",
+      "section": "error_normalization",
+      "predicate": { "op": "is_true", "field": "normalizes_failures_to_tool_error" },
+      "resolved_value": [
+        { "key": "normalizes_failures<bool>", "source": "normalizes_failures_to_tool_error" }
+      ],
+      "evidence": "Worker converts missing binding, transport, HTTP, RPC, and response errors into structured tool errors."
+    }
+  ],
+  "summary_envelope": {
+    "all_satisfied_key": "all_satisfied<bool>",
+    "total_checked_key": "total_checked<int>",
+    "failed_count_key": "failed_count<int>",
+    "failed_keys_key": "failed_keys<list[str]>",
+    "resolutions_key": "resolutions<list[dict]>"
+  }
+}
