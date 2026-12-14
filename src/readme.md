@@ -1,6 +1,6 @@
 # `src/` Architecture and Separation of Concerns
 
-This directory contains the source modules for the standalone Cloudflare Worker MCP host and the local FastAPI command-execution backend. Each module owns a distinct boundary so transport, authentication, protocol translation, and shell execution remain decoupled.
+This directory contains the source modules for the standalone Cloudflare Worker MCP host and the FastAPI command-execution backend. Every public runbash operation reaches the backend through the Worker VPC_TUNNEL_SERVICE binding. The backend owns all process creation and execution; no Worker-side or direct local command path is part of the public tool contract.
 
 ---
 
@@ -9,7 +9,7 @@ This directory contains the source modules for the standalone Cloudflare Worker 
 * **Edge Entrypoint & MCP Agent (`index.ts`):** Thin Worker and Durable Object entry point that instantiates `MyMCP`, registers tools, and delegates HTTP requests to `router.ts`.
 * **Edge Routing, Auth & OAuth (`router.ts`, `github-handler.ts`, `workers-oauth-utils.ts`, `utils.ts`):** Handles incoming HTTP route matching, OAuth flows, client token/session gating (`clientAuth`), and MCP transport mounting (`/mcp` and `/sse`).
 * **Tool Schemas & VPC Transport (`tools/runbash.ts`, `vpc-client.ts`):** Defines MCP tool schemas/handlers (`tools/runbash.ts`) and isolates JSON-RPC 2.0 `tools/call` forwarding and response unwrapping over `VPC_TUNNEL_SERVICE` (`vpc-client.ts`).
-* **Local Subprocess Execution (`server.py`):** Runs on the local machine behind the VPC tunnel. Exposes `/mcp` and `/health` via FastAPI, parses JSON-RPC 2.0 requests, and executes bash commands on the host.
+* Backend Process Execution: the Python FastAPI server and SQLite job manager run on the backend host behind the VPC tunnel. They receive public requests and create all Bash and supervisor processes on that host.
 * **Test Harness (`index.test.ts`):** Verifies Worker behavior and regression cases independently of live cloud or local shell state.
 
 ---
@@ -56,11 +56,11 @@ This directory contains the source modules for the standalone Cloudflare Worker 
 * **Function:**
   * Instantiates `Octokit` clients for authenticated users and wraps upstream token/authorization URL helpers used by the auth flow.
 
-### `server.py` — Local FastAPI JSON-RPC & Bash Execution Backend
-* **Purpose:** Local host HTTP server that executes shell commands requested over the VPC tunnel.
+### Backend API and Process Execution
+* **Purpose:** Backend HTTP server that executes shell commands received through the VPC tunnel.
 * **Function:**
   * Serves `GET /health` and `POST /mcp` (handling `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`).
-  * Validates tool arguments (`{"$": "<string>"}`) in `_execute_runbash` and runs commands via `_run_bash_command` (`subprocess.run` offloaded with `asyncio.to_thread`), returning structured status (`ok`, `exitCode`, `stdout`, `stderr`) and timeout/error handling.
+  * Validates and routes requests. Child commands use the asynchronous contained subprocess supervisor; ordinary commands use the SQLite-backed detached job manager. Both execute on the backend host after the request arrives through the VPC tunnel.
 
 ### `index.test.ts` — Worker Test Suite
 * **Purpose:** Automated test module for Worker logic and endpoints.
@@ -71,6 +71,7 @@ This directory contains the source modules for the standalone Cloudflare Worker 
 
 ## Boundary Rules
 
-1. **No direct shell execution in Workers:** `vpc-client.ts` and `tools/runbash.ts` only format and forward `tools/call` payloads; OS/bash execution stays strictly in `server.py`.
-2. **No backend URL or public tunnel assumptions in `vpc-client.ts`:** Backend calls go through `VPC_TUNNEL_SERVICE.fetch("http://vpc-tunnel.internal/mcp", ...)`.
-3. **Auth before MCP traffic:** Protected MCP endpoints (`/mcp`, `/sse`) remain behind `clientAuth` in `router.ts` rather than embedding auth logic inside tools or `vpc-client.ts`.
+1. One ingress path: child execution, durable submission, and job lookup all travel through the VPC tunnel to the backend MCP endpoint.
+2. Worker-side code only forwards tool calls. It does not execute Bash or create OS processes.
+3. Detached supervisors and Bash processes are internal backend processes. detached.py is not a public command execution route.
+4. Auth remains enforced by the Worker before MCP requests are accepted.

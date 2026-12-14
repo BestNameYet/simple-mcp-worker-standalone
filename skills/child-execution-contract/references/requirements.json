@@ -1,0 +1,107 @@
+{
+  "feature": "runbash_child_execution",
+  "source": "FEATURE.md",
+  "repository": "BestNameYet/simple-mcp-worker-standalone",
+  "branch": "feature/durable-runbash-jobs",
+  "mode_semantics": {
+    "invocation_prefix": "child ",
+    "completion_behavior": "synchronous_to_tool_call_via_sse",
+    "durable_job_id_created": false,
+    "sqlite_records_created": {
+      "jobs": false,
+      "job_attempts": false,
+      "job_events": false,
+      "job_output": false
+    },
+    "uses_detached_supervisor": false,
+    "recoverable_after_transport_loss": false,
+    "note_on_prefix_ambiguity": "The 'child ' prefix is a reserved operation selector parsed before normal Bash dispatch; literal commands starting with 'child ' are currently ambiguous."
+  },
+  "ingress_and_routing": {
+    "entry_path": [
+      "MCP client",
+      "Cloudflare Worker",
+      "VPC_TUNNEL_SERVICE binding",
+      "backend POST /mcp endpoint",
+      "backend child process execution"
+    ],
+    "worker_responsibilities": [
+      "Forward child calls through the shared VPC tunnel and /mcp endpoint",
+      "Request Accept: text/event-stream for child calls (unlike JSON for durable submissions and jobs lookups)",
+      "Consume heartbeat events and ignore them as tool content",
+      "Parse the final response event and return text, isError, and structuredContent",
+      "Do not spawn local/OS processes or independently maintain job status"
+    ],
+    "validation": {
+      "uses_shared_runbash_validation_boundary": true,
+      "creates_durable_record_on_rejection": false,
+      "returns_structured_immediate_rejection_or_result": true
+    }
+  },
+  "process_isolation_and_streams": {
+    "runs_on_backend_host_separate_process": true,
+    "process_group_isolation": {
+      "enabled_where_supported": true,
+      "cleanup_on_timeout_and_cancellation": true
+    },
+    "streams": {
+      "concurrent_stdout_and_stderr_draining": true,
+      "avoids_full_pipe_deadlocks": true,
+      "treated_strictly_as_data": true,
+      "never_interpreted_as_mcp_response_or_error_envelope": true,
+      "never_emitted_as_sse_protocol_events": true,
+      "included_in_final_manager_result_object": true
+    },
+    "output_bounds_and_decoding": {
+      "per_stream_cap_env_var": "RUNBASH_MAX_OUTPUT_CHARS",
+      "cap_unit_note": "Acts as a byte cap in the current implementation despite the legacy CHARS name",
+      "persisted_to_jobs_database": false,
+      "explicit_truncation_flag_required": true,
+      "decode_failure_handling": "replace_invalid_sequences_and_emit_warning_without_suppressing_result"
+    }
+  },
+  "outcomes_and_error_normalization": {
+    "response_authority": "backend_manager_orchestrator_only",
+    "child_process_can_emit_manager_failure_envelope": false,
+    "non_blocking_event_loop_wait_required": true,
+    "handled_outcomes": [
+      "exit_code_zero_success",
+      "nonzero_exit_failure_with_available_output_and_exit_code",
+      "shell_syntax_error_or_command_not_found_as_subprocess_result",
+      "timeout_with_cleanup_and_available_output_as_timed_out",
+      "process_crash_or_abnormal_termination_with_recoverable_output_and_metadata",
+      "process_launch_failure_structured_error_without_uncaught_exception",
+      "python_supervisor_exception_structured_error_with_recoverable_output",
+      "output_decoding_failure_with_replacement_and_warning",
+      "cleanup_failure_recorded_or_reported_without_suppressing_result"
+    ]
+  },
+  "sse_heartbeat_and_cancellation": {
+    "endpoint": "POST /mcp",
+    "content_type": "text/event-stream",
+    "event_sequence": [
+      {
+        "order": 1,
+        "event": "ping",
+        "data": "{}",
+        "timing": "immediately_upon_stream_start"
+      },
+      {
+        "order": 2,
+        "event": "ping",
+        "data": "{}",
+        "timing": "every_10_seconds_while_child_supervisor_is_pending"
+      },
+      {
+        "order": 3,
+        "event": "response",
+        "data": "<complete JSON-RPC response envelope preserving original request ID>",
+        "timing": "once_after_stopping_pings_when_manager_receives_child_result"
+      }
+    ],
+    "stream_cancellation": {
+      "cancels_in_flight_child_task": true,
+      "terminates_child_process_or_group_and_cleans_up_as_host_permits": true
+    }
+  }
+}
