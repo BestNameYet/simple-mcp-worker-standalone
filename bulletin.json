@@ -42,5 +42,14 @@
         "template": "child cat /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone/docs/backups_quickref.md"
       }
     ]
+  },
+  {
+    "topic": "readme",
+    "mode": "child",
+    "helpers": [
+      {
+        "template": "child cat /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone/README.md"
+      }
+    ]
   }
 ]
