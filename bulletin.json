@@ -16,12 +16,11 @@
     ]
   },
   {
-    "topic": "restart_server",
-    "mode": "submit_only",
-    "note": "Run via submit mode (not child). Launches start_server.bat detached after a 2s delay so the job finishes cleanly before step [2/5] kills python.exe and cloudflared.exe.",
+    "topic": "readme",
+    "mode": "child",
     "helpers": [
       {
-        "template": "powershell.exe -NoProfile -Command \"Start-Process -FilePath 'cmd.exe' -ArgumentList '/c timeout /t 2 /nobreak >nul && \\\"C:\\Users\\samue\\Documents\\GitHub\\simple-mcp-worker-standalone\\start_server.bat\\\"' -WindowStyle Normal\""
+        "template": "child cat /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone/README.md"
       }
     ]
   },
@@ -44,11 +43,12 @@
     ]
   },
   {
-    "topic": "readme",
-    "mode": "child",
+    "topic": "restart_server",
+    "mode": "submit_only",
+    "note": "Run via submit mode (not child). Launches start_server.bat detached after a 2s delay so the job finishes cleanly before step [2/5] kills python.exe and cloudflared.exe.",
     "helpers": [
       {
-        "template": "child cat /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone/README.md"
+        "template": "powershell.exe -NoProfile -Command \"Start-Process -FilePath 'cmd.exe' -ArgumentList '/c timeout /t 2 /nobreak >nul && \\\"C:\\Users\\samue\\Documents\\GitHub\\simple-mcp-worker-standalone\\start_server.bat\\\"' -WindowStyle Normal\""
       }
     ]
   }
