@@ -31,7 +31,7 @@ See [docs/bulletin_ref.md](docs/bulletin_ref.md).
 ## Operations
 
 - **Restarting the server:** See the `restart_server` entry in `bulletin.json`.
-- **Backups & clean restore:** See [docs/backups_quickref.md](docs/backups_quickref.md).
+- **Backups & clean restore:** Run  on Windows to restore from  (see [docs/backups_quickref.md](docs/backups_quickref.md) for archive contents and verification steps).
 
 ## Documentation & Layout
 

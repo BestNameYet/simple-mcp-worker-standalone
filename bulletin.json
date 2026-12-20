@@ -34,15 +34,6 @@
     ]
   },
   {
-    "topic": "backups_quickref",
-    "mode": "child",
-    "helpers": [
-      {
-        "template": "child cat /mnt/c/Users/samue/Documents/GitHub/simple-mcp-worker-standalone/docs/backups_quickref.md"
-      }
-    ]
-  },
-  {
     "topic": "restart_server",
     "mode": "submit_only",
     "note": "Run via submit mode (not child). Launches start_server.bat detached after a 2s delay so the job finishes cleanly before step [2/5] kills python.exe and cloudflared.exe.",
