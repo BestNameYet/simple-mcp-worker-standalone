@@ -5,3 +5,5 @@ __pycache__/
 start_server.log
 worker-configuration.d.ts
 backups/
+.pytest_cache/
+.venv/

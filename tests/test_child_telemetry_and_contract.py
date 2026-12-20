@@ -13,17 +13,8 @@ import server
 from child_telemetry import run_child_with_telemetry
 from job_manager import JobManager
 
-_SCRIPTS_DIR = (
-    Path(__file__).resolve().parent.parent
-    / "skills"
-    / "child-execution-contract"
-    / "scripts"
-)
-if str(_SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS_DIR))
-
-from evaluator import evaluate_child_requirements  # noqa: E402
-from schema import resolve_stream_cancellation_terminates_child_workload  # noqa: E402
+from evaluator import evaluate_child_requirements
+from schema import resolve_stream_cancellation_terminates_child_workload
 
 
 class ChildRuntimeAndTelemetryContractTests(unittest.IsolatedAsyncioTestCase):

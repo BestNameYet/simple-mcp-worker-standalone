@@ -5,19 +5,9 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import sqlite3
-import sys
 from typing import Any, Awaitable, Callable
 
-_SCRIPTS_DIR = (
-    Path(__file__).resolve().parent.parent
-    / "skills"
-    / "child-execution-contract"
-    / "scripts"
-)
-if str(_SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS_DIR))
-
-from schema import ChildProcessExecutionContext  # noqa: E402
+from schema import ChildProcessExecutionContext
 
 SQLITE_TRACKED_TABLES = ("jobs", "job_attempts", "job_events", "job_output")
 

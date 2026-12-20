@@ -5,6 +5,7 @@ import asyncio
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import signal
 import subprocess
 from typing import Any
@@ -22,6 +23,26 @@ RUNBASH_TOOL_NAME = "runbash"
 DEFAULT_TIMEOUT_SECONDS = 300.0
 _CHILD_HEARTBEAT_SECONDS = 10.0
 _JOB_MANAGER = JobManager()
+_BULLETIN_PATH = Path(__file__).resolve().parent.parent / "bulletin.json"
+
+
+def _load_bulletins(path: Path = _BULLETIN_PATH) -> Any:
+    """Load and prevalidate bulletin.json, capturing any error as a bulletin entry."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [{"topic": "bulletin_load_error", "error": f"file not found at {path}"}]
+    except UnicodeDecodeError as exc:
+        return [{"topic": "bulletin_load_error", "error": f"invalid UTF-8 in {path}: {exc}"}]
+    except OSError as exc:
+        return [{"topic": "bulletin_load_error", "error": f"unable to read {path}: {exc}"}]
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return [{"topic": "bulletin_load_error", "error": f"invalid JSON in {path} (line {exc.lineno}, col {exc.colno}): {exc.msg}"}]
+
+    return data
 
 _TOOLS: list[dict[str, Any]] = [
     {
@@ -514,7 +535,7 @@ async def _execute_runbash(name: str, arguments: Any) -> tuple[dict[str, Any], b
         "status": job["status"],
         "message": job["message"],
         "validation": {"status": validation["status"], "message": validation["message"]},
-        "bulletins":[{"topic":"retrieve_job","helpers":[{"template":"jobs <job_id>"}]},{"topic":"no_dispatch_mode","helpers":[{"template":"child <command>"}]}],
+        "bulletins": _load_bulletins(),
         "created_at": job["created_at"]
     }
     if not validation["valid"]:
