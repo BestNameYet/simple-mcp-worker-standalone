@@ -18,18 +18,15 @@ All public `runbash` operations use one ingress path:
 
 `MCP client -> Cloudflare Worker -> VPC_TUNNEL_SERVICE -> FastAPI /mcp -> backend process manager -> Bash`
 
-The Worker forwards every operation (`child`, durable `submit`, and `jobs` lookup) through `VPC_TUNNEL_SERVICE` to the same backend endpoint. The backend selects the completion policy:
+The Worker forwards every operation (`<command>`, `child <command>`, and `jobs <job_id>`) through `VPC_TUNNEL_SERVICE` to the same backend endpoint. The backend selects the completion policy:
 
-- **`<command>` (no prefix):** Commit a SQLite job record, start the detached backend supervisor, and return immediately with `operation: "submit"`, `job_id`, `status`, and `"bulletins"`.
+- **`<command>`:** Commit a SQLite job record, start the detached backend supervisor, and return immediately with `job_id` and `status`. Additional references and details are attached to each job queue response envelope.
 - **`child <command>`:** Execute on the backend host without durable job dispatch and return the completed result on that same request.
 - **`jobs <job_id>`:** Retrieve the committed SQLite record for an existing job.
 
 ## Dynamic Bulletins (`bulletin.json`)
 
-Every `submit` response calls `_load_bulletins()` in `src/server.py`, reading and JSON-validating `bulletin.json` fresh from disk:
-
-- Valid edits take effect on the next `submit` call without restarting the server.
-- Missing, unreadable, or invalid JSON is returned inside `"bulletins"` as `[{"topic": "bulletin_load_error", "error": "..."}]`.
+See [docs/bulletin_ref.md](docs/bulletin_ref.md).
 
 ## Operations
 
