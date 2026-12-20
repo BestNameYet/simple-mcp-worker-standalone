@@ -1,28 +1,23 @@
-# Dynamic Bulletins (`bulletin.json`)
+# Execution Modes
 
-## Purpose & Code
+- `submit_only`: Run through the queued <command> path (for example, restart_server, which must not run synchronously under child).
+- `child`: Run synchronously via child <command> without durable job dispatch.
 
-`bulletin.json` provides dynamic reference entries (helper commands, operational notes, and doc pointers) attached under `"bulletins"` on every queued `<command>` response. `_load_bulletins()` in `src/server.py` reads and JSON-validates `bulletin.json` fresh from disk per request with no caching, so valid edits take effect on the next `<command>` call without restarting the server.
+## Load Failures
 
-## Modes & Error Handling
+Missing, unreadable, non-UTF-8, or invalid JSON files do not fail the request. _load_bulletins() in src/server.py returns [{"topic": "bulletin_load_error", "error": "..."}], including line and column numbers for JSON syntax errors.
 
-- **Execution modes:** Entries may include an optional `mode` field indicating how to run their helper template:
-  - `submit_only`: Run via default `<command>` queue (e.g., `restart_server`, which must not run synchronously under `child`).
-  - `child`: Run synchronously via `child <command>` without durable job dispatch.
-- **Load errors:** Missing, unreadable, invalid UTF-8, or invalid JSON errors never crash the response. `_load_bulletins()` returns:
-  `[{"topic": "bulletin_load_error", "error": "..."}]` (JSON syntax errors include line and column).
+## Schema
 
-## Entry Schema
+Top-level JSON array of entry objects:
 
-`bulletin.json` is a JSON array of objects, commonly using:
+- `topi``(1-3 words): Identifier.
+- ` mode` (submit_only | child, optional).
+- ` note` (string, optional): Short operational note.
+- ` Helpers? no, helpers ` (array, optional): objects with `template` (<executable>).
 
-- `topic`: Short identifier string.
-- `mode` *(optional)*: `submit_only` or `child`.
-- `note` *(optional)*: Brief operational guidance.
-- `helpers`: Array of `{ "template": "<command>" }` objects.
+## Validation
 
-## Quick Validation
-
-```bash
+"``bash
 python3 -m json.tool bulletin.json > /dev/null
 ```
